@@ -57,101 +57,95 @@ export const BLOCK_ROWS = [
 ]
 
 /**
- * VILLA_LAYOUT — 64 VİLLANIN KALDIRIM ÇİZGİLERİNE OTURAN KESİN KONUMLARI
+ * VILLA_LAYOUT — 64 VİLLANIN GERÇEK KOORDİNATLARI
  * ═══════════════════════════════════════════════════════════════════
  *
- * Merkez yatay yaya yolu ekseni : Z = -118.5
- * Villa boyutu                  : w = 6.5m, d = 13.5m (bahçe ile ~11.3m × 18.3m)
- *
- * 3 Basamaklı Kademe (Z Merkezleri):
- *   Kuzey Sırası : -133.5 (en iç / yola yakın) → -141.5 (orta) → -149.5 (en dış / apartmana yakın)
- *   Güney Sırası : -103.5 (en iç / yola yakın) →  -95.5 (orta) →  -87.5 (en dış / apartmana yakın)
- *
- * Bu Z değerleri sayesinde kuzey ve güneydeki en iç villalar arasında
- * sadece kaldırım + elmas uç boşluğu (~16.5m net bina aralığı) kalır.
+ * • Her 4 villa yan yana BİTİŞİKTİR (dx = 7.2m = VILLA_SIZE.w).
+ * • Her 4'lü blok arasında NET 6.2m açık yaya geçiş koridoru vardır.
+ * • 1 kanat toplam genişliği: 4 * (4 * 7.2) + 3 * 6.2 = 115.2 + 18.6 = 133.8m
+ *   - Batı Kanadı : X = 103.5 .. 237.3 (merkez park X = 270'ten 32.7m uzakta)
+ *   - Doğu Kanadı : X = 302.7 .. 436.5
  * ═══════════════════════════════════════════════════════════════════
  */
+
+const W = 7.2   // Tek villa genişliği (bitişik adım)
+const GAP = 6.2 // 4'lü bloklar arası açık geçiş koridoru (m)
+
+function buildRowVillas(startX, zLevels, rotDeg) {
+  const list = []
+  let curX = startX
+  for (let g = 0; g < 4; g++) {
+    for (let i = 0; i < 4; i++) {
+      list.push({
+        x: Number((curX + i * W).toFixed(2)),
+        z: zLevels[g][i],
+        rot: rotDeg,
+        adjLeft: i > 0,
+        adjRight: i < 3
+      })
+    }
+    curX += 4 * W + GAP
+  }
+  return list
+}
+
 export const VILLA_LAYOUT = [
-  // ── BATI KANADI - KUZEY SIRASI (16 Villa: X = 106.0 .. 238.0) ───────────
-  { x: 106.0, z: -133.5, rot: 0 }, // #01 (iç)
-  { x: 114.8, z: -141.5, rot: 0 }, // #02 (orta)
-  { x: 123.6, z: -149.5, rot: 0 }, // #03 (dış - 1. elmas tepesi)
-  { x: 132.4, z: -149.5, rot: 0 }, // #04 (dış - 1. elmas tepesi)
-  { x: 141.2, z: -141.5, rot: 0 }, // #05 (orta)
-  { x: 150.0, z: -133.5, rot: 0 }, // #06 (iç - orta boğaz)
-  { x: 158.8, z: -133.5, rot: 0 }, // #07 (iç - orta boğaz)
-  { x: 167.6, z: -141.5, rot: 0 }, // #08 (orta)
-  { x: 176.4, z: -149.5, rot: 0 }, // #09 (dış - 2. elmas tepesi)
-  { x: 185.2, z: -149.5, rot: 0 }, // #10 (dış - 2. elmas tepesi)
-  { x: 194.0, z: -141.5, rot: 0 }, // #11 (orta)
-  { x: 202.8, z: -133.5, rot: 0 }, // #12 (iç)
-  { x: 211.6, z: -133.5, rot: 0 }, // #13 (iç)
-  { x: 220.4, z: -141.5, rot: 0 }, // #14 (orta)
-  { x: 229.2, z: -149.5, rot: 0 }, // #15 (dış)
-  { x: 238.0, z: -141.5, rot: 0 }, // #16 (orta - park sınırı)
+  // ── BATI KANADI - KUZEY SIRASI (16 Villa, rot: 180 → Ön/Otopark Kuzeye bakar) ──
+  ...buildRowVillas(
+    103.5,
+    [
+      [-141.0, -146.5, -152.0, -152.0], // 1. Dörtlü (103.5 .. 125.1) -> Koridor: 128.7..134.9
+      [-146.5, -141.0, -135.5, -135.5], // 2. Dörtlü (138.5 .. 160.1) -> Koridor: 163.7..169.9
+      [-141.0, -146.5, -152.0, -152.0], // 3. Dörtlü (173.5 .. 195.1) -> Koridor: 198.7..204.9
+      [-146.5, -141.0, -135.5, -135.5]  // 4. Dörtlü (208.5 .. 230.1)
+    ],
+    180
+  ),
 
-  // ── BATI KANADI - GÜNEY SIRASI (16 Villa: Ayna Simetrisi) ──────────────
-  { x: 106.0, z: -103.5, rot: 0 }, // #17 (iç)
-  { x: 114.8, z: -95.5, rot: 0 }, // #18 (orta)
-  { x: 123.6, z: -87.5, rot: 0 }, // #19 (dış - 1. elmas tabanı)
-  { x: 132.4, z: -87.5, rot: 0 }, // #20 (dış - 1. elmas tabanı)
-  { x: 141.2, z: -95.5, rot: 0 }, // #21 (orta)
-  { x: 150.0, z: -103.5, rot: 0 }, // #22 (iç - orta boğaz)
-  { x: 158.8, z: -103.5, rot: 0 }, // #23 (iç - orta boğaz)
-  { x: 167.6, z: -95.5, rot: 0 }, // #24 (orta)
-  { x: 176.4, z: -87.5, rot: 0 }, // #25 (dış - 2. elmas tabanı)
-  { x: 185.2, z: -87.5, rot: 0 }, // #26 (dış - 2. elmas tabanı)
-  { x: 194.0, z: -95.5, rot: 0 }, // #27 (orta)
-  { x: 202.8, z: -103.5, rot: 0 }, // #28 (iç)
-  { x: 211.6, z: -103.5, rot: 0 }, // #29 (iç)
-  { x: 220.4, z: -95.5, rot: 0 }, // #30 (orta)
-  { x: 229.2, z: -87.5, rot: 0 }, // #31 (dış)
-  { x: 238.0, z: -95.5, rot: 0 }, // #32 (orta - park sınırı)
+  // ── BATI KANADI - GÜNEY SIRASI (16 Villa, rot: 0 → Ön/Otopark Güneye bakar) ──
+  ...buildRowVillas(
+    103.5,
+    [
+      [-96.0, -90.5, -85.0, -85.0],
+      [-90.5, -96.0, -101.5, -101.5],
+      [-96.0, -90.5, -85.0, -85.0],
+      [-90.5, -96.0, -101.5, -101.5]
+    ],
+    0
+  ),
 
-  // ── DOĞU KANADI - KUZEY SIRASI (16 Villa: X = 302.0 .. 434.0) ───────────
-  { x: 302.0, z: -141.5, rot: 0 }, // #33 (orta - park sınırı)
-  { x: 310.8, z: -149.5, rot: 0 }, // #34 (dış)
-  { x: 319.6, z: -141.5, rot: 0 }, // #35 (orta)
-  { x: 328.4, z: -133.5, rot: 0 }, // #36 (iç)
-  { x: 337.2, z: -133.5, rot: 0 }, // #37 (iç)
-  { x: 346.0, z: -141.5, rot: 0 }, // #38 (orta)
-  { x: 354.8, z: -149.5, rot: 0 }, // #39 (dış - 3. elmas tepesi)
-  { x: 363.6, z: -149.5, rot: 0 }, // #40 (dış - 3. elmas tepesi)
-  { x: 372.4, z: -141.5, rot: 0 }, // #41 (orta)
-  { x: 381.2, z: -133.5, rot: 0 }, // #42 (iç - orta boğaz)
-  { x: 390.0, z: -133.5, rot: 0 }, // #43 (iç - orta boğaz)
-  { x: 398.8, z: -141.5, rot: 0 }, // #44 (orta)
-  { x: 407.6, z: -149.5, rot: 0 }, // #45 (dış - 4. elmas tepesi)
-  { x: 416.4, z: -149.5, rot: 0 }, // #46 (dış - 4. elmas tepesi)
-  { x: 425.2, z: -141.5, rot: 0 }, // #47 (orta)
-  { x: 434.0, z: -133.5, rot: 0 }, // #48 (iç)
+  // ── DOĞU KANADI - KUZEY SIRASI (16 Villa, rot: 180 → Ön/Otopark Kuzeye bakar) ──
+  ...buildRowVillas(
+    309.9,
+    [
+      [-135.5, -135.5, -141.0, -146.5], // 5. Dörtlü (309.9 .. 331.5) -> Koridor: 335.1..341.3
+      [-152.0, -152.0, -146.5, -141.0], // 6. Dörtlü (344.9 .. 366.5) -> Koridor: 370.1..376.3
+      [-135.5, -135.5, -141.0, -146.5], // 7. Dörtlü (379.9 .. 401.5) -> Koridor: 405.1..411.3
+      [-152.0, -152.0, -146.5, -141.0]  // 8. Dörtlü (414.9 .. 436.5)
+    ],
+    180
+  ),
 
-  // ── DOĞU KANADI - GÜNEY SIRASI (16 Villa: Ayna Simetrisi) ──────────────
-  { x: 302.0, z: -95.5, rot: 0 }, // #49 (orta - park sınırı)
-  { x: 310.8, z: -87.5, rot: 0 }, // #50 (dış)
-  { x: 319.6, z: -95.5, rot: 0 }, // #51 (orta)
-  { x: 328.4, z: -103.5, rot: 0 }, // #52 (iç)
-  { x: 337.2, z: -103.5, rot: 0 }, // #53 (iç)
-  { x: 346.0, z: -95.5, rot: 0 }, // #54 (orta)
-  { x: 354.8, z: -87.5, rot: 0 }, // #55 (dış - 3. elmas tabanı)
-  { x: 363.6, z: -87.5, rot: 0 }, // #56 (dış - 3. elmas tabanı)
-  { x: 372.4, z: -95.5, rot: 0 }, // #57 (orta)
-  { x: 381.2, z: -103.5, rot: 0 }, // #58 (iç - orta boğaz)
-  { x: 390.0, z: -103.5, rot: 0 }, // #59 (iç - orta boğaz)
-  { x: 398.8, z: -95.5, rot: 0 }, // #60 (orta)
-  { x: 407.6, z: -87.5, rot: 0 }, // #61 (dış - 4. elmas tabanı)
-  { x: 416.4, z: -87.5, rot: 0 }, // #62 (dış - 4. elmas tabanı)
-  { x: 425.2, z: -95.5, rot: 0 }, // #63 (orta)
-  { x: 434.0, z: -103.5, rot: 0 }, // #64 (iç)
+  // ── DOĞU KANADI - GÜNEY SIRASI (16 Villa, rot: 0 → Ön/Otopark Güneye bakar) ──
+  ...buildRowVillas(
+    309.9,
+    [
+      [-101.5, -101.5, -96.0, -90.5],
+      [-85.0, -85.0, -90.5, -96.0],
+      [-101.5, -101.5, -96.0, -90.5],
+      [-85.0, -85.0, -90.5, -96.0]
+    ],
+    0
+  )
 ]
 
-/** Villa ev ölçüsü (m) — uzun ince form. */
-export const VILLA_SIZE = { w: 6.5, d: 13.5 }
+/** Villa ev ölçüsü (m) — W değeriyle birebir aynı. */
+export const VILLA_SIZE = { w: 7.2, d: 13.5 }
 
 /** Villa toplam yüksekliği (m). */
-export const VILLA_HEIGHT = 7.5
+export const VILLA_HEIGHT = 7.6
 
-/** Bahçe üretilsin mi (false → sadece ev). */
+/** Bahçe ve ön otopark üretilsin mi. */
 export const VILLA_GARDEN = true
 
 /** Toplam villa sayısı. */
@@ -159,25 +153,18 @@ export const VILLA_COUNT = VILLA_LAYOUT.length
 
 /**
  * Merkez park / sosyal tesis — Batı ve Doğu villa kanatlarının TAM ORTASINDA.
- * (3. ve 4. apartman bloklarının arasına denk gelen X = 270 ekseni)
  */
 export const CENTER_PARK = {
   cx: 270,
   cz: -118.5,
-  w: 44,
-  d: 96,
-  /** Havuz (parkın ortasında) */
-  pool: { r: 7.5 },
-  /** Sosyal tesis binası */
-  club: { w: 18, d: 10 }
+  w: 50,
+  d: 82,
+  pool: { r: 5.5 },
+  club: { w: 14, d: 8 }
 }
 
 /**
  * Villa konumlarını `VILLA_LAYOUT` listesinden üretir.
- * Liste elle düzenlenebilir; kod hiçbir hesap yapmaz.
- *
- * @returns {{x:number, z:number, w:number, d:number, h:number,
- *            row:number, col:number, rot:number}[]}
  */
 export function expandVillaGrid() {
   const out = []
@@ -191,10 +178,10 @@ export function expandVillaGrid() {
       d: it.d ?? VILLA_SIZE.d,
       h: it.h ?? VILLA_HEIGHT,
       garden: it.garden ?? VILLA_GARDEN,
-      // satır/sütun yalnızca bilgi amaçlı (sıra 16'lı varsayılır)
+      adjLeft: Boolean(it.adjLeft),
+      adjRight: Boolean(it.adjRight),
       row: Math.floor(n / 16),
       col: n % 16,
-      // derece → radyan
       rot: (deg * Math.PI) / 180
     })
     n++

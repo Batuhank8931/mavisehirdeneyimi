@@ -1,15 +1,13 @@
 /**
  * models/VillaModel.js
  * ─────────────────────────────────────────────────────────────────────────────
- * MAVİŞEHİR 1. ETAP — VİLLA + BAHÇE MODELİ (TEK ŞABLON)
+ * MAVİŞEHİR 1. ETAP — BİTİŞİK NİZAM VİLLA + ÖN OTOPARK + ARKA BAHÇE MODELİ
  *
- * Gerçek mimariye göre revize edilmiş sıra/kademeli villa kütlesi:
- *   • Sağ / Sol Yan Cepheler (±X): Dümdüz sağır kalkan duvarları (çatı bu
- *     duvarların arasına gömülüdür, yanlarda parapet gibi yükselir).
- *   • Ön / Arka Cepheler (±Z): İki bölmeli asimetrik tasarım:
- *       1) Giriş kanadı (sol): İçeri çekik cephe, sundurmalı giriş kapısı, dar pencere.
- *       2) Cumba kanadı (sağ): Üst katta dışarı taşan, üçgen alınlıklı çıkma (erkel).
- *   • Çatı: Ana kiremit beşik çatı + cumba üstü üçgen çatı + baca kütlesi.
+ * Önemli:
+ *   • 4'lü bloklar arasındaki yaya koridoru taraflarında çit/engel üretilmez;
+ *     karakter aradaki 6.2m boşluktan serbestçe geçebilir.
+ *   • Yan parsel ayırıcı çitler yalnızca iki bitişik villanın ortak sınırında
+ *     (ön otopark ve arka bahçe bölgesinde) oluşturulur.
  * ─────────────────────────────────────────────────────────────────────────────
  */
 
@@ -21,37 +19,31 @@ import { VILLA_TILE_M, ROOF_TILE_M } from '../textures.js'
    1) EV STİLİ
    ═══════════════════════════════════════════════════════════════════════════ */
 export const VILLA_STYLE = {
-  /** Çatının kapladığı yükseklik (m) — gövde = h - roofRise */
-  roofRise: 2.1,
-  /** Yan kalkan duvarlarının çatı eğiminin üzerine taşma yüksekliği (m) */
-  parapetLip: 0.28,
-  /** Yan kalkan duvarı kalınlığı (m) */
-  gableWallThick: 0.35,
+  roofRise: 2.0,
+  parapetLip: 0.30,
+  gableWallThick: 0.32,
 
-  /** Ön/Arka cephe bölmeleri */
-  entryWidthRatio: 0.42,    // Sol taraftaki giriş girintisi genişlik oranı
-  entryRecess: 0.55,        // Giriş bölümünün içeri çekilme derinliği (m)
-  bayProjection: 0.75,      // Sağ taraftaki üst kat cumbasının dışa taşma miktarı (m)
-  bayGableRise: 0.95,       // Cumba üstü küçük üçgen alınlık yüksekliği (m)
+  entryWidthRatio: 0.40,
+  entryRecess: 0.55,
+  bayProjection: 0.72,
+  bayGableRise: 0.90,
 
-  /** Varsayılan ölçüler (m) */
-  defaultWidth: 11,
-  defaultDepth: 13,
-  defaultHeight: 7.5
+  defaultWidth: 7.2,
+  defaultDepth: 13.5,
+  defaultHeight: 7.6
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════
-   2) BAHÇE STİLİ
+   2) ÖN OTOPARK & ARKA BAHÇE STİLİ
    ═══════════════════════════════════════════════════════════════════════════ */
-export const GARDEN_STYLE = {
-  margin: 2.4,
-  lawnY: 0.06,
+export const PARCEL_STYLE = {
+  frontParkingDepth: 5.4,
+  backGardenDepth: 4.8,
+  groundY: 0.05,
   fenceHeight: 0.95,
   fenceThickness: 0.10,
-  postSpacing: 4.5,
-  postThickness: 0.22,
-  parcelGap: 1.2,
-  gateWidth: 1.8
+  postThickness: 0.24,
+  drivewayGateWidth: 3.2
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════
@@ -74,24 +66,27 @@ function buildHouse(w, d, h) {
   const firstFloorH = bodyH * 0.48
   const secondFloorH = bodyH - firstFloorH
 
-  /* ---- 1. Sağ ve Sol Dümdüz Beyaz Kalkan Duvarları (±X) ---- */
-  // Görsel 2 ve 3'te görüldüğü gibi yan duvarlar dümdüz yükselir ve çatıyı çerçeveler
+  /* ---- 1. Sağ ve Sol Dümdüz Kalkan Duvarları (±X) ---- */
   const gwThick = S.gableWallThick
   const innerW = w - gwThick * 2
 
   for (const sx of [-1, 1]) {
     const gx = sx * (w / 2 - gwThick / 2)
-    // Dikdörtgen ana yan duvar (çatı parapet payı dahil)
-    addBox(gwThick, bodyH + S.parapetLip, d, gx, 0, 0, 'villaWall')
 
-    // Çatı eğimini takip eden kalkan üçgeni
+    // Alt kat mermer/taş süpürgelik
+    addBox(gwThick + 0.02, 0.95, d + 0.02, gx, 0, 0, 'curb')
+
+    // Dikdörtgen ana yan duvar
+    addBox(gwThick, bodyH + S.parapetLip - 0.95, d, gx, 0.95, 0, 'villaWall')
+
+    // Dış kalkan üçgeni
     const end = gableEnd(d, S.roofRise + S.parapetLip, VILLA_TILE_M)
     const m = new THREE.Matrix4().makeRotationY(sx * (Math.PI / 2))
     m.setPosition(sx * (w / 2), bodyH + S.parapetLip, 0)
     end.applyMatrix4(m)
     parts.push({ geo: end, mat: 'villaWall' })
 
-    // Kalkan duvarın iç yüzünü kapatan ters üçgen (boşluk kalmaması için)
+    // İç kalkan üçgeni
     const innerEnd = gableEnd(d, S.roofRise + S.parapetLip, VILLA_TILE_M)
     const mIn = new THREE.Matrix4().makeRotationY(-sx * (Math.PI / 2))
     mIn.setPosition(sx * (w / 2 - gwThick), bodyH + S.parapetLip, 0)
@@ -100,26 +95,21 @@ function buildHouse(w, d, h) {
   }
 
   /* ---- 2. Ana Çekirdek Gövde ---- */
-  // Giriş girintisi kadar içeri çekilmiş ana kütle
   const coreD = d - S.entryRecess * 2
   addBox(innerW, bodyH, coreD, 0, 0, 0, 'villaWall')
 
   /* ---- 3. Ana Beşik Kiremit Çatı ---- */
-  // Kalkan duvarların arasında (innerW) yer alır, yanlardan taşmaz
-  const roof = gableRoof(innerW + 0.08, d, S.roofRise, ROOF_TILE_M, 0.15)
+  const roof = gableRoof(innerW + 0.06, d, S.roofRise, ROOF_TILE_M, 0.12)
   roof.applyMatrix4(new THREE.Matrix4().makeTranslation(0, bodyH, 0))
   parts.push({ geo: roof, mat: 'villaRoof' })
 
   /* ---- 4. Ön (+Z) ve Arka (-Z) Cephe Tasarımı ---- */
-  // Sol taraf (-X): İçeri çekik giriş holü + kapı üstü küçük sundurma
-  // Sağ taraf (+X): İleri çıkıntılı oda kütlesi + 2. katta cumbalı üçgen alınlık
   const entryW = innerW * S.entryWidthRatio
   const baySideW = innerW - entryW
   const entryCenterX = -innerW / 2 + entryW / 2
   const bayCenterX = innerW / 2 - baySideW / 2
 
   for (const sz of [-1, 1]) {
-    // 4a. Sağ taraf ana cephe kütlesi (giriş girintisinden öne doğru normal hizaya gelir)
     addBox(
       baySideW,
       bodyH,
@@ -130,42 +120,42 @@ function buildHouse(w, d, h) {
       'villaWall'
     )
 
-    // 4b. Üst kat cumbası (erkel çıkması — görseldeki kiremit/terakota çerçeveli çıkma)
-    const bayW = baySideW * 0.84
+    // Üst kat cumbası
+    const bayW = baySideW * 0.86
     const bayD = S.bayProjection
     const bayZ = sz * (d / 2 + bayD / 2)
-    const bayY = firstFloorH + 0.15
-    const bayH = secondFloorH - 0.15
+    const bayY = firstFloorH + 0.12
+    const bayH = secondFloorH - 0.12
 
     addBox(bayW, bayH, bayD, bayCenterX, bayY, bayZ, 'villaWall')
 
-    // Cumba çerçeve pervazı (görsellerdeki belirgin kiremit/turuncu çerçeve hattı)
+    // Cumba çerçeve pervazı
     const frameThick = 0.22
-    addBox(bayW + 0.16, frameThick, bayD + 0.08, bayCenterX, bayY, bayZ, 'villaRoof') // Alt tabla
+    addBox(bayW + 0.14, frameThick, bayD + 0.06, bayCenterX, bayY, bayZ, 'villaRoof')
     for (const fx of [-1, 1]) {
       addBox(
         frameThick,
         bayH,
-        bayD + 0.06,
-        bayCenterX + fx * (bayW / 2 - frameThick / 2 + 0.04),
+        bayD + 0.05,
+        bayCenterX + fx * (bayW / 2 - frameThick / 2 + 0.03),
         bayY,
         bayZ,
         'villaRoof'
       )
     }
 
-    // Cumba üstü üçgen alınlık ve küçük beşik çatı (görseldeki sivri tepe)
-    const bayGable = gableEnd(bayW + 0.16, S.bayGableRise, VILLA_TILE_M)
+    // Cumba üstü üçgen alınlık
+    const bayGable = gableEnd(bayW + 0.14, S.bayGableRise, VILLA_TILE_M)
     const gm = new THREE.Matrix4()
     if (sz === -1) gm.makeRotationY(Math.PI)
-    gm.setPosition(bayCenterX, bodyH, sz * (d / 2 + bayD + 0.04))
+    gm.setPosition(bayCenterX, bodyH, sz * (d / 2 + bayD + 0.03))
     bayGable.applyMatrix4(gm)
     parts.push({ geo: bayGable, mat: 'villaWall' })
 
-    // Cumba üçgen alınlık üstü kiremit çerçeve / şapka
+    // Cumba üstü kiremit çatı
     const bayRoof = gableRoof(
-      bayD + S.entryRecess + 0.6,
-      bayW + 0.24,
+      bayD + S.entryRecess + 0.55,
+      bayW + 0.22,
       S.bayGableRise + 0.08,
       ROOF_TILE_M,
       0.08
@@ -179,17 +169,17 @@ function buildHouse(w, d, h) {
     bayRoof.applyMatrix4(rm)
     parts.push({ geo: bayRoof, mat: 'villaRoof' })
 
-    // 4c. Sol taraf giriş kapısı üstü küçük kiremit sundurma (görsel 2)
-    const porchW = entryW * 0.72
+    // Giriş kapısı sundurması
+    const porchW = entryW * 0.78
     const porchD = 0.85
     const porchZ = sz * (coreD / 2 + porchD / 2)
     const porchY = firstFloorH * 0.82
-    addBox(porchW, 0.22, porchD, entryCenterX, porchY, porchZ, 'villaRoof')
+    addBox(porchW, 0.20, porchD, entryCenterX, porchY, porchZ, 'villaRoof')
 
-    // Giriş basamağı / sahanlık
+    // Giriş basamağı
     addBox(
-      porchW + 0.3,
-      0.24,
+      porchW + 0.25,
+      0.26,
       porchD + 0.35,
       entryCenterX,
       0,
@@ -198,131 +188,153 @@ function buildHouse(w, d, h) {
     )
   }
 
-  /* ---- 5. Çatı Sırtındaki Baca Kütlesi ---- */
-  // Görsel 3'te her villanın çatısında belirgin dikey baca bulunuyor
-  addBox(0.95, 1.35, 0.75, -innerW * 0.18, bodyH + S.roofRise - 0.2, 0, 'villaWall')
-  addBox(1.1, 0.16, 0.9, -innerW * 0.18, bodyH + S.roofRise + 1.15, 0, 'curb')
+  /* ---- 5. Çatı Sırtındaki İkiz Baca Kütleleri ---- */
+  for (const bx of [-innerW * 0.24, innerW * 0.24]) {
+    addBox(0.85, 1.35, 0.70, bx, bodyH + S.roofRise - 0.15, 0, 'villaWall')
+    addBox(1.00, 0.16, 0.85, bx, bodyH + S.roofRise + 1.20, 0, 'curb')
+  }
 
   return parts
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════
-   4) GEOMETRİ ÜRETİCİ — BAHÇE
+   4) GEOMETRİ ÜRETİCİ — ÖN OTOPARK (+Z) VE ARKA ÇİM BAHÇE (-Z)
    ═══════════════════════════════════════════════════════════════════════════ */
-function buildGarden(w, d) {
-  const G = GARDEN_STYLE
+function buildParcel(w, d, { adjRight = false } = {}) {
+  const P = PARCEL_STYLE
   const parts = []
 
-  const gw = w + G.margin * 2
-  const gd = d + G.margin * 2
+  const halfW = w / 2
+  const halfD = d / 2
+  const frontEndZ = halfD + P.frontParkingDepth
+  const backEndZ = -(halfD + P.backGardenDepth)
 
-  /* ---- çim ---- */
-  parts.push({
-    geo: plane(gw, gd, 6, G.lawnY),
-    mat: 'lawn'
-  })
+  const fh = P.fenceHeight
+  const ft = P.fenceThickness
+  const pth = P.postThickness
 
-  /* ---- ön ve arka giriş yürüyüş yolu ---- */
-  const pathW = 2.2
-  const pathLen = G.margin
-  for (const sz of [-1, 1]) {
-    const p = box(pathW, 0.08, pathLen, { x: 1, y: 1, z: 1 })
-    p.applyMatrix4(
-      new THREE.Matrix4().makeTranslation(
-        -w * 0.22,
-        0.04,
-        sz * (d / 2 + pathLen / 2)
-      )
-    )
-    parts.push({ geo: p, mat: 'curb' })
-  }
-
-  /* ---- çit ---- */
-  const fh = G.fenceHeight
-  const ft = G.fenceThickness
-  const halfW = gw / 2
-  const halfD = gd / 2
-  const gate = G.gateWidth / 2
-
-  // arka çit
-  const back = box(gw, fh, ft, { x: 1, y: 1, z: 1 })
-  back.applyMatrix4(new THREE.Matrix4().makeTranslation(0, 0, -halfD))
-  parts.push({ geo: back, mat: 'fence' })
-
-  // sol / sağ çitler
-  for (const sign of [-1, 1]) {
-    const side = box(ft, fh, gd, { x: 1, y: 1, z: 1 })
-    side.applyMatrix4(new THREE.Matrix4().makeTranslation(sign * halfW, 0, 0))
-    parts.push({ geo: side, mat: 'fence' })
-  }
-
-  // ön çit
-  const segW = halfW - gate
-  if (segW > 0.2) {
-    for (const sign of [-1, 1]) {
-      const seg = box(segW, fh, ft, { x: 1, y: 1, z: 1 })
-      seg.applyMatrix4(
-        new THREE.Matrix4().makeTranslation(sign * (gate + segW / 2), 0, halfD)
-      )
-      parts.push({ geo: seg, mat: 'fence' })
-    }
-  }
-
-  /* ---- çit direkleri ---- */
-  const pth = G.postThickness
   const addPost = (x, z) => {
-    const p = box(pth, fh + 0.16, pth, { x: 1, y: 1, z: 1 })
+    const p = box(pth, fh + 0.18, pth, { x: 1, y: 1, z: 1 })
     p.applyMatrix4(new THREE.Matrix4().makeTranslation(x, 0, z))
     parts.push({ geo: p, mat: 'fencePost' })
   }
 
-  for (const sx of [-1, 1]) {
-    for (const sz of [-1, 1]) {
-      addPost(sx * halfW, sz * halfD)
-    }
+  /* =========================================================================
+     A) ÖN CEPHE (+Z): OTOPARK + YAYA YOLU + ÖN PARSEL ÇİTİ
+     ========================================================================= */
+  const parkingFloor = box(w, P.groundY, P.frontParkingDepth, { x: 2, y: 1, z: 2 })
+  parkingFloor.applyMatrix4(
+    new THREE.Matrix4().makeTranslation(0, 0, halfD + P.frontParkingDepth / 2)
+  )
+  parts.push({ geo: parkingFloor, mat: 'curb' })
+
+  // Ev giriş kapısına giden yaya yürüyüş yolu
+  const walkW = w * 0.34
+  const walkX = -halfW + walkW / 2 + 0.25
+  const walkStrip = box(walkW, 0.04, P.frontParkingDepth - 0.3, { x: 1, y: 1, z: 1 })
+  walkStrip.applyMatrix4(
+    new THREE.Matrix4().makeTranslation(walkX, P.groundY, halfD + P.frontParkingDepth / 2)
+  )
+  parts.push({ geo: walkStrip, mat: 'villaWall' })
+
+  // Cumba önü çiçeklik
+  const planterW = w * 0.48
+  const planterD = 0.75
+  const planter = box(planterW, 0.32, planterD, { x: 1, y: 1, z: 1 })
+  planter.applyMatrix4(
+    new THREE.Matrix4().makeTranslation(
+      halfW - planterW / 2 - 0.25,
+      P.groundY,
+      halfD + P.bayProjection + planterD / 2 + 0.1
+    )
+  )
+  parts.push({ geo: planter, mat: 'villaRoof' })
+
+  // Ön otopark sınırı çiti (sağ tarafta araç giriş açıklığı)
+  const gateW = Math.min(P.drivewayGateWidth, w * 0.52)
+  const leftFenceW = w - gateW - 0.3
+  if (leftFenceW > 0.4) {
+    const frontFence = box(leftFenceW, fh * 0.85, ft, { x: 1, y: 1, z: 1 })
+    frontFence.applyMatrix4(
+      new THREE.Matrix4().makeTranslation(
+        -halfW + leftFenceW / 2,
+        0,
+        frontEndZ - ft / 2
+      )
+    )
+    parts.push({ geo: frontFence, mat: 'fence' })
+    addPost(-halfW + pth / 2, frontEndZ - pth / 2)
+    addPost(-halfW + leftFenceW, frontEndZ - pth / 2)
   }
-  const nx = Math.max(1, Math.round(gw / G.postSpacing))
-  for (let i = 1; i < nx; i++) {
-    const x = -halfW + (gw / nx) * i
-    addPost(x, -halfD)
-    if (Math.abs(x) > gate) addPost(x, halfD)
-  }
-  const nz = Math.max(1, Math.round(gd / G.postSpacing))
-  for (let i = 1; i < nz; i++) {
-    const z = -halfD + (gd / nz) * i
-    addPost(-halfW, z)
-    addPost(halfW, z)
+  addPost(halfW - pth / 2, frontEndZ - pth / 2)
+
+  // Komşu otopark ayırıcı çit: YALNIZCA sağda bitişik komşu varsa çizilir.
+  // Koridor tarafı (!adjRight) tamamen açık bırakılır ki oyuncu geçebilsin.
+  if (adjRight) {
+    const divFence = box(ft, fh * 0.85, P.frontParkingDepth, { x: 1, y: 1, z: 1 })
+    divFence.applyMatrix4(
+      new THREE.Matrix4().makeTranslation(halfW, 0, halfD + P.frontParkingDepth / 2)
+    )
+    parts.push({ geo: divFence, mat: 'fence' })
   }
 
-  /* ---- parsel sınır bordürü ---- */
-  const curbH = 0.09
-  const curbW = 0.35
-  for (const sz of [-1, 1]) {
-    const c = box(gw, curbH, curbW, { x: 1, y: 1, z: 1 })
-    c.applyMatrix4(
-      new THREE.Matrix4().makeTranslation(0, 0.02, sz * (halfD - curbW / 2))
-    )
-    parts.push({ geo: c, mat: 'curb' })
+  /* =========================================================================
+     B) ARKA CEPHE (-Z): ÇİM BAHÇE + ARKA ÇİT
+     ========================================================================= */
+  const lawnGeo = plane(w, P.backGardenDepth, 4, P.groundY)
+  lawnGeo.applyMatrix4(
+    new THREE.Matrix4().makeTranslation(0, 0, -(halfD + P.backGardenDepth / 2))
+  )
+  parts.push({ geo: lawnGeo, mat: 'lawn' })
+
+  // Arka bahçe yürüyüş taşı
+  const backPath = box(1.6, 0.06, P.backGardenDepth, { x: 1, y: 1, z: 1 })
+  backPath.applyMatrix4(
+    new THREE.Matrix4().makeTranslation(-w * 0.22, 0.03, -(halfD + P.backGardenDepth / 2))
+  )
+  parts.push({ geo: backPath, mat: 'curb' })
+
+  // Arka çit (parka bakan sınır)
+  const backGate = 1.4
+  const backSegW = (w - backGate) / 2
+  if (backSegW > 0.2) {
+    for (const sign of [-1, 1]) {
+      const bSeg = box(backSegW, fh, ft, { x: 1, y: 1, z: 1 })
+      bSeg.applyMatrix4(
+        new THREE.Matrix4().makeTranslation(
+          sign * (backGate / 2 + backSegW / 2),
+          0,
+          backEndZ + ft / 2
+        )
+      )
+      parts.push({ geo: bSeg, mat: 'fence' })
+    }
   }
-  for (const sx of [-1, 1]) {
-    const c = box(curbW, curbH, gd - curbW * 2, { x: 1, y: 1, z: 1 })
-    c.applyMatrix4(
-      new THREE.Matrix4().makeTranslation(sx * (halfW - curbW / 2), 0.02, 0)
+  addPost(-halfW + pth / 2, backEndZ + pth / 2)
+  addPost(halfW - pth / 2, backEndZ + pth / 2)
+
+  // Komşu arka bahçe ayırıcı çit: YALNIZCA sağda bitişik komşu varsa çizilir.
+  if (adjRight) {
+    const backDiv = box(ft, fh, P.backGardenDepth, { x: 1, y: 1, z: 1 })
+    backDiv.applyMatrix4(
+      new THREE.Matrix4().makeTranslation(halfW, 0, -(halfD + P.backGardenDepth / 2))
     )
-    parts.push({ geo: c, mat: 'curb' })
+    parts.push({ geo: backDiv, mat: 'fence' })
   }
 
   return parts
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════
-   5) DIŞA AÇILAN — EV + BAHÇE BİRLİKTE
+   5) DIŞA AÇILAN — EV + ÖN OTOPARK + ARKA BAHÇE BİRLİKTE
    ═══════════════════════════════════════════════════════════════════════════ */
 export function createVilla({
   w = VILLA_STYLE.defaultWidth,
   d = VILLA_STYLE.defaultDepth,
   h = VILLA_STYLE.defaultHeight,
   garden = true,
+  adjLeft = false,
+  adjRight = false,
   rotate = false,
   seed = 0
 } = {}) {
@@ -335,7 +347,9 @@ export function createVilla({
 
   const parts = []
   parts.push(...buildHouse(bw, bd, h))
-  if (garden) parts.push(...buildGarden(bw, bd))
+  if (garden) {
+    parts.push(...buildParcel(bw, bd, { adjRight }))
+  }
 
   return { parts, height: h }
 }
