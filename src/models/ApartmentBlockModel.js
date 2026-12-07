@@ -1,7 +1,7 @@
 /**
  * models/ApartmentBlockModel.js
  * ─────────────────────────────────────────────────────────────────────────────
- * MAVİŞEHİR 1. ETAP — BÜYÜK KONUT BLOĞU MODELİ (TEK ŞABLON)
+ * MAVİŞEHİR 1. ETAP — BÜYÜK KONUT BLOĞU MODELİ (TEK ŞABLON - 19 KAT)
  *
  * Kuşbakışı uydu planına göre (Z = uzun eksen, X = kısa eksen) çift eksenli simetrik kütle:
  *
@@ -29,9 +29,13 @@ import { TILE_M } from '../textures.js'
    1) STİL — Mavişehir 1. Etap simetrik I-Blok oranları (Z uzun eksen)
    ═══════════════════════════════════════════════════════════════════════════ */
 export const BLOCK_STYLE = {
-  /** Uçlardaki (kısa cephe) çıkıntılı pencere burnu */
+  /** Kat adedi ve yüksekliği (19 kat * 3.0m = 57.0m) */
+  floors: 19,
+  floorHeight: 3.0,
+
+  /** Uçlardaki (kısa cephe) çıkıntılı pencere burnu (4 pencere sırası için genişletildi) */
   endNoseLength: 1.4,       // Z yönünde dışarı taşma (m)
-  endNoseWidthRatio: 0.44,  // X yönünde toplam genişliğe (w) oranı
+  endNoseWidthRatio: 0.58,  // X yönünde toplam genişliğe (w) oranı (3 yerine 4 pencere)
 
   /** 1. Kademe: İki uçtaki en geniş kanat başları */
   headLengthRatio: 0.21,    // Toplam uzunluğun (d) %21'i üst baş, %21'i alt baş
@@ -95,6 +99,11 @@ export function createApartmentBlock({
 } = {}) {
   const S = BLOCK_STYLE
   const pal = PALETTES[palette] || PALETTES.blue
+
+  // Config'den farklı h gelse bile 19 kat (57m) olarak sabitler
+  const blockH = S.floors * S.floorHeight
+
+  // Orijinal TILE_M ölçüsü korunur (dokular sıkışmaz)
   const tile = { x: TILE_M, y: TILE_M, z: TILE_M }
   const parts = []
 
@@ -107,9 +116,9 @@ export function createApartmentBlock({
   }
 
   const addTier = (tw, td, tx, tz, mat, withParapet = true) => {
-    addBox(tw, h, td, tx, 0, tz, mat)
+    addBox(tw, blockH, td, tx, 0, tz, mat)
     if (withParapet) {
-      addBox(tw + 0.06, S.parapetHeight, td + 0.06, tx, h, tz, mat)
+      addBox(tw + 0.06, S.parapetHeight, td + 0.06, tx, blockH, tz, mat)
     }
   }
 
@@ -154,8 +163,8 @@ export function createApartmentBlock({
   /* ---- 4. Orta Bel Çekirdeği ve Sağ/Sol Simetrik Dişli Çıkıntılar ---- */
   const waistCoreW = w * S.waistWidthRatio
   // İçeride kalan çekirdek gövde (şaft diplerini oluşturur)
-  addBox(waistCoreW, h, waistD, 0, 0, 0, pal.shaft)
-  addBox(waistCoreW, S.deckThickness, waistD, 0, h, 0, 'deck')
+  addBox(waistCoreW, blockH, waistD, 0, 0, 0, pal.shaft)
+  addBox(waistCoreW, S.deckThickness, waistD, 0, blockH, 0, 'deck')
 
   // Orta belin hem sağına (+X) hem soluna (-X) simetrik ritmik modüller (dişler)
   const count = S.waistToothCount
@@ -176,13 +185,13 @@ export function createApartmentBlock({
 
   /* ---- 5. Çatı Döşemeleri (Uç başlar ve omuzlar için) ---- */
   for (const sz of [-1, 1]) {
-    addBox(w - 0.2, S.deckThickness, headD - 0.2, 0, h, sz * headCenterZ, 'deck')
+    addBox(w - 0.2, S.deckThickness, headD - 0.2, 0, blockH, sz * headCenterZ, 'deck')
     addBox(
       shoulderW - 0.2,
       S.deckThickness,
       shoulderD,
       0,
-      h,
+      blockH,
       sz * shoulderCenterZ,
       'deck'
     )
@@ -194,19 +203,19 @@ export function createApartmentBlock({
 
   for (const sz of [-1, 1]) {
     const mz = sz * headCenterZ
-    addBox(machW, S.machineHeight, machD, 0, h + S.deckThickness, mz, pal.facade)
+    addBox(machW, S.machineHeight, machD, 0, blockH + S.deckThickness, mz, pal.facade)
     addBox(
       machW + 0.3,
       S.machineParapetHeight,
       machD + 0.3,
       0,
-      h + S.deckThickness + S.machineHeight,
+      blockH + S.deckThickness + S.machineHeight,
       mz,
       'concrete'
     )
   }
 
-  return { parts, height: h }
+  return { parts, height: blockH }
 }
 
 export default createApartmentBlock

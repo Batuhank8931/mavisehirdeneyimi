@@ -52,10 +52,12 @@ export const PARCEL_STYLE = {
 function buildHouse(w, d, h) {
   const S = VILLA_STYLE
   const wallTile = { x: VILLA_TILE_M, y: VILLA_TILE_M, z: VILLA_TILE_M }
+  // Dokunun sadece düz beyaz köşesini tüm yüzeye yaymak için çok büyük ölçek veriyoruz (UV'yi 0'a yaklaştırır)
+  const plainWhiteTile = { x: 9999, y: 9999, z: 9999 }
   const parts = []
 
-  const addBox = (bw, bh, bd, bx, by, bz, mat) => {
-    const g = box(bw, bh, bd, wallTile)
+  const addBox = (bw, bh, bd, bx, by, bz, mat, tile = wallTile) => {
+    const g = box(bw, bh, bd, tile)
     if (bx !== 0 || by !== 0 || bz !== 0) {
       g.applyMatrix4(new THREE.Matrix4().makeTranslation(bx, by, bz))
     }
@@ -66,7 +68,7 @@ function buildHouse(w, d, h) {
   const firstFloorH = bodyH * 0.48
   const secondFloorH = bodyH - firstFloorH
 
-  /* ---- 1. Sağ ve Sol Dümdüz Kalkan Duvarları (±X) ---- */
+  /* ---- 1. Sağ ve Sol Dümdüz Beyaz Kalkan Duvarları (±X) ---- */
   const gwThick = S.gableWallThick
   const innerW = w - gwThick * 2
 
@@ -74,20 +76,20 @@ function buildHouse(w, d, h) {
     const gx = sx * (w / 2 - gwThick / 2)
 
     // Alt kat mermer/taş süpürgelik
-    addBox(gwThick + 0.02, 0.95, d + 0.02, gx, 0, 0, 'curb')
+    addBox(gwThick + 0.01, 0.95, d + 0.01, gx, 0, 0, 'curb')
 
-    // Dikdörtgen ana yan duvar
-    addBox(gwThick, bodyH + S.parapetLip - 0.95, d, gx, 0.95, 0, 'villaWall')
+    // Dikdörtgen ana yan duvar (villaWall materyali ama penceresiz düz beyaz UV)
+    addBox(gwThick, bodyH + S.parapetLip - 0.95, d, gx, 0.95, 0, 'villaWall', plainWhiteTile)
 
     // Dış kalkan üçgeni
-    const end = gableEnd(d, S.roofRise + S.parapetLip, VILLA_TILE_M)
+    const end = gableEnd(d, S.roofRise + S.parapetLip, 9999)
     const m = new THREE.Matrix4().makeRotationY(sx * (Math.PI / 2))
     m.setPosition(sx * (w / 2), bodyH + S.parapetLip, 0)
     end.applyMatrix4(m)
     parts.push({ geo: end, mat: 'villaWall' })
 
     // İç kalkan üçgeni
-    const innerEnd = gableEnd(d, S.roofRise + S.parapetLip, VILLA_TILE_M)
+    const innerEnd = gableEnd(d, S.roofRise + S.parapetLip, 9999)
     const mIn = new THREE.Matrix4().makeRotationY(-sx * (Math.PI / 2))
     mIn.setPosition(sx * (w / 2 - gwThick), bodyH + S.parapetLip, 0)
     innerEnd.applyMatrix4(mIn)
@@ -99,7 +101,8 @@ function buildHouse(w, d, h) {
   addBox(innerW, bodyH, coreD, 0, 0, 0, 'villaWall')
 
   /* ---- 3. Ana Beşik Kiremit Çatı ---- */
-  const roof = gableRoof(innerW + 0.06, d, S.roofRise, ROOF_TILE_M, 0.12)
+  // Kalkan üçgenlerinin dışına taşmaması için iç genişliğe göre ayarlandı
+  const roof = gableRoof(innerW - 0.04, d - 0.04, S.roofRise, ROOF_TILE_M, 0.12)
   roof.applyMatrix4(new THREE.Matrix4().makeTranslation(0, bodyH, 0))
   parts.push({ geo: roof, mat: 'villaRoof' })
 
@@ -145,7 +148,7 @@ function buildHouse(w, d, h) {
     }
 
     // Cumba üstü üçgen alınlık
-    const bayGable = gableEnd(bayW + 0.14, S.bayGableRise, VILLA_TILE_M)
+    const bayGable = gableEnd(bayW + 0.14, S.bayGableRise, 9999)
     const gm = new THREE.Matrix4()
     if (sz === -1) gm.makeRotationY(Math.PI)
     gm.setPosition(bayCenterX, bodyH, sz * (d / 2 + bayD + 0.03))
@@ -190,7 +193,7 @@ function buildHouse(w, d, h) {
 
   /* ---- 5. Çatı Sırtındaki İkiz Baca Kütleleri ---- */
   for (const bx of [-innerW * 0.24, innerW * 0.24]) {
-    addBox(0.85, 1.35, 0.70, bx, bodyH + S.roofRise - 0.15, 0, 'villaWall')
+    addBox(0.85, 1.35, 0.70, bx, bodyH + S.roofRise - 0.15, 0, 'villaWall', plainWhiteTile)
     addBox(1.00, 0.16, 0.85, bx, bodyH + S.roofRise + 1.20, 0, 'curb')
   }
 
@@ -269,7 +272,6 @@ function buildParcel(w, d, { adjRight = false } = {}) {
   addPost(halfW - pth / 2, frontEndZ - pth / 2)
 
   // Komşu otopark ayırıcı çit: YALNIZCA sağda bitişik komşu varsa çizilir.
-  // Koridor tarafı (!adjRight) tamamen açık bırakılır ki oyuncu geçebilsin.
   if (adjRight) {
     const divFence = box(ft, fh * 0.85, P.frontParkingDepth, { x: 1, y: 1, z: 1 })
     divFence.applyMatrix4(

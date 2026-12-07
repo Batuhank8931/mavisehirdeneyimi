@@ -1,14 +1,15 @@
 /**
- * world.js — 1. ETAP sahnesini kurar.
+- world.js — 1. ETAP sahnesini kurar.
  *
- * SADECE Mavişehir 1. Etap dikdörtgeni render edilir; 2. Etap tamamen
- * gizlidir (bkz. src/stage1Config.js).
+- SADECE Mavişehir 1. Etap dikdörtgeni render edilir; 2. Etap tamamen
+- gizlidir (bkz. src/stage1Config.js).
  *
- * Bina görünümü ayrı modüllere ayrılmıştır:
- *   • 12 büyük konut bloğu → src/models/ApartmentBlockModel.js
- *   • 64 villa + bahçe     → src/models/VillaModel.js
+- Bina görünümü ayrı modüllere ayrılmıştır:
+-   • 12 büyük konut bloğu → src/models/ApartmentBlockModel.js
+-   • 64 villa + bahçe     → src/models/VillaModel.js
+-   • Orta Park + 4 Oyun Alanı → src/models/CenterPark.js
  *
- * Bu dosya yalnızca sahne kurulumu, yol/çim geometrisi ve YERLEŞİM yapar.
+- Bu dosya yalnızca sahne kurulumu, yol/çim geometrisi ve YERLEŞİM yapar.
  */
 
 import * as THREE from 'three'
@@ -16,13 +17,13 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { createFacadeMaterials } from './textures.js'
 import { createApartmentBlock } from './models/ApartmentBlockModel.js'
 import { createVilla } from './models/VillaModel.js'
+import { createCenterPark } from './models/CenterPark.js'
 import {
   STAGE1_BOUNDS,
   CENTER_PARK,
   expandBlockRows,
   expandVillaGrid
 } from './stage1Config.js'
-import { box, plane } from './models/geometryUtils.js'
 
 /* ------------------------------------------------------------------ renkler */
 const PALETTE = {
@@ -45,8 +46,8 @@ export function setMaxAnisotropy(v) {
 export let STAGE_BOUNDS = null
 
 /**
- * 1. Etap GPS sınırlarını yerel metreye çevirir.
- * @param {object} map mavisehir_map_streets.json
+- 1. Etap GPS sınırlarını yerel metreye çevirir.
+- @param {object} map mavisehir_map_streets.json
  */
 export function stage1LocalBounds(map) {
   const lat0 = map.projection.origin_lat
@@ -74,7 +75,7 @@ export function stage1LocalBounds(map) {
 
 /* ------------------------------------------------------- şerit (ribbon) */
 /**
- * Merkez çizgisinden verilen genişlikte üçgen şerit üretir.
+- Merkez çizgisinden verilen genişlikte üçgen şerit üretir.
  */
 function pushRibbon(line, halfWidth, y, positions, indices) {
   const n = line.length
@@ -108,6 +109,20 @@ function pushRibbon(line, halfWidth, y, positions, indices) {
   }
 }
 
+/**
+- Dik kesişen kavşak noktalarında boşluk kalmaması için kare asfalt yaması ekler.
+ */
+function pushJunctionPad(cx, cz, halfW, halfD, y, positions, indices) {
+  const base = positions.length / 3
+  positions.push(
+    cx - halfW, y, cz - halfD,
+    cx + halfW, y, cz - halfD,
+    cx - halfW, y, cz + halfD,
+    cx + halfW, y, cz + halfD
+  )
+  indices.push(base, base + 2, base + 1, base + 1, base + 2, base + 3)
+}
+
 /** Merkez çizgisini yana kaydırır (kaldırım şeritleri için). */
 function offsetLine(line, offset) {
   const n = line.length
@@ -137,11 +152,6 @@ function makeMesh(positions, indices, material, name) {
 }
 
 /* ---------------------------------------------------------------- gökyüzü */
-/**
- * Sky küre yarıçapı kamera `far` düzleminin güvenli biçimde altında kalmalı;
- * aksi hâlde kürenin arka yüzü kırpılır ve gökyüzünde yırtık oluşur.
- * Sky ayrıca her karede kameraya taşınır (main.js).
- */
 const SKY_RADIUS = 2600
 
 function createSky() {
@@ -188,8 +198,8 @@ function createSky() {
 
 /* ------------------------------------------------------------------ DÜNYA */
 /**
- * @param {THREE.Scene} scene
- * @param {object} map mavisehir_map_streets.json içeriği
+- @param {THREE.Scene} scene
+- @param {object} map mavisehir_map_streets.json içeriği
  */
 export function buildWorld(scene, map) {
   /* ═══════════════ 1. ETAP SINIRI — dünya buna kırpılır ═══════════════ */
@@ -285,6 +295,10 @@ export function buildWorld(scene, map) {
     scene.add(mesh)
   }
 
+  /* ---- BİNA LİSTELERİNİ ÖNCE HESAPLA (Yolları binalara hizalamak için) ---- */
+  const stageBlocks = expandBlockRows().filter((b) => inStage(b.x, b.z, 0))
+  const stageVillas = expandVillaGrid().filter((v) => inStage(v.x, v.z, 0))
+
   /* ---- yollar + kaldırımlar — SADECE 1. Etap içindekiler ---- */
   const roadGroups = {
     bulvar: { pos: [], idx: [] },
@@ -292,19 +306,83 @@ export function buildWorld(scene, map) {
     yaya: { pos: [], idx: [] }
   }
   const walkGroups = { pos: [], idx: [] }
-  const roadClassWidth = { bulvar: 14, site: 7, yaya: 3 }
+  const roadClassWidth = { bulvar: 14, site: 7.5, yaya: 3 }
+
+  const addSiteRoadSegment = (
+    x1,
+    z1,
+    x2,
+    z2,
+    width = 7.5,
+    withWalk = true,
+    trimWalkStart = 0,
+    trimWalkEnd = 0
+  ) => {
+    const dx = x2 - x1
+    const dz = z2 - z1
+    const len = Math.hypot(dx, dz)
+    if (len < 0.5) return
+
+    const half = width / 2
+    pushRibbon(
+      [
+        [x1, z1],
+        [x2, z2]
+      ],
+      half,
+      0.025,
+      roadGroups.site.pos,
+      roadGroups.site.idx
+    )
+
+    if (withWalk) {
+      const ux = dx / len
+      const uz = dz / len
+      const wx1 = x1 + ux * trimWalkStart
+      const wz1 = z1 + uz * trimWalkStart
+      const wx2 = x2 - ux * trimWalkEnd
+      const wz2 = z2 - uz * trimWalkEnd
+
+      if (Math.hypot(wx2 - wx1, wz2 - wz1) > 0.5) {
+        const walkW = 2.0
+        const off = half + walkW / 2
+        const walkSeg = [
+          [wx1, wz1],
+          [wx2, wz2]
+        ]
+        for (const sign of [1, -1]) {
+          const shifted = offsetLine(walkSeg, off * sign)
+          pushRibbon(shifted, walkW / 2, 0.11, walkGroups.pos, walkGroups.idx)
+        }
+      }
+    }
+  }
+
+  let complexMinX = 80
+  let complexMaxX = 460
+  let complexMinZ = -290
+  let complexMaxZ = -75
+
+  if (stageBlocks.length > 0) {
+    complexMinX = Math.min(...stageBlocks.map((b) => b.x - b.w / 2)) - 16
+    complexMaxX = Math.max(...stageBlocks.map((b) => b.x + b.w / 2)) + 16
+    complexMinZ = Math.min(...stageBlocks.map((b) => b.z - b.d / 2)) - 16
+  }
 
   for (const r of map.roads || []) {
     const line = r.centerline
     if (!line || line.length < 2) continue
-    if (!ringInStage(line)) continue          // sınır dışı → render yok
+    if (!ringInStage(line)) continue
 
-    // Villa bölgesinin (X: 95..445, Z: -162..-79) içindeki yamuk OSM yaya yollarını gizle
-    if (r.class === 'yaya') {
-      const inVillaZone = line.some(
-        ([x, z]) => x > 95 && x < 445 && z > -162 && z < -79
+    if (r.class === 'yaya' || r.class === 'site') {
+      const inComplexZone = line.some(
+        ([x, z]) =>
+          x > complexMinX &&
+          x < complexMaxX &&
+          z > complexMinZ &&
+          z < complexMaxZ
       )
-      if (inVillaZone) continue
+      if (inComplexZone) continue
     }
 
     const cls = roadGroups[r.class] ? r.class : 'site'
@@ -323,15 +401,124 @@ export function buildWorld(scene, map) {
     }
   }
 
+  /* ---- 12 BÜYÜK BLOK ÇEVRESİ & ARASI SİTE İÇİ ARABA YOLLARI ---- */
+  if (stageBlocks.length > 0) {
+    const rowsMap = new Map()
+    for (const b of stageBlocks) {
+      const rKey = b.row ?? Math.round(b.z / 25)
+      if (!rowsMap.has(rKey)) rowsMap.set(rKey, [])
+      rowsMap.get(rKey).push(b)
+    }
+
+    const roadClearance = 8.5
+    const mainRoadW = 8.0
+    const walkW = 2.0
+    const alleyRoadW = 8.5
+    const edgeRoadW = 7.5
+
+    const sortedRowKeys = [...rowsMap.keys()].sort((a, b) => a - b)
+    const rowBoundsList = []
+
+    for (let idx = 0; idx < sortedRowKeys.length; idx++) {
+      const rKey = sortedRowKeys[idx]
+      const rowBlocks = rowsMap.get(rKey)
+      rowBlocks.sort((a, b) => a.x - b.x)
+
+      const first = rowBlocks[0]
+      const last = rowBlocks[rowBlocks.length - 1]
+
+      let zNorth = Math.min(...rowBlocks.map((b) => b.z - b.d / 2)) - roadClearance
+      let zSouth = Math.max(...rowBlocks.map((b) => b.z + b.d / 2)) + roadClearance
+
+      if (idx === 0) {
+        zSouth = -162 - (mainRoadW / 2 + walkW)
+      }
+      if (idx === sortedRowKeys.length - 1 && sortedRowKeys.length > 1) {
+        zNorth = -79 + (mainRoadW / 2 + walkW)
+      }
+
+      const xLeft = first.x - first.w / 2 - roadClearance
+      const xRight = last.x + last.w / 2 + roadClearance
+
+      const verticalXs = [xLeft]
+      for (let i = 0; i < rowBlocks.length - 1; i++) {
+        const bCurr = rowBlocks[i]
+        const bNext = rowBlocks[i + 1]
+        const midX = (bCurr.x + bCurr.w / 2 + (bNext.x - bNext.w / 2)) / 2
+        verticalXs.push(midX)
+      }
+      verticalXs.push(xRight)
+
+      rowBoundsList.push({ zNorth, zSouth, xLeft, xRight, verticalXs })
+
+      for (let i = 0; i < verticalXs.length - 1; i++) {
+        const vx1 = verticalXs[i]
+        const vx2 = verticalXs[i + 1]
+        const w1 = i === 0 ? edgeRoadW / 2 : alleyRoadW / 2
+        const w2 = i === verticalXs.length - 2 ? edgeRoadW / 2 : alleyRoadW / 2
+
+        addSiteRoadSegment(vx1, zNorth, vx2, zNorth, mainRoadW, true, w1, w2)
+        addSiteRoadSegment(vx1, zSouth, vx2, zSouth, mainRoadW, true, w1, w2)
+      }
+
+      for (let i = 0; i < verticalXs.length; i++) {
+        const vx = verticalXs[i]
+        const isOuter = i === 0 || i === verticalXs.length - 1
+        const vWidth = isOuter ? edgeRoadW : alleyRoadW
+
+        addSiteRoadSegment(
+          vx,
+          zNorth,
+          vx,
+          zSouth,
+          vWidth,
+          true,
+          mainRoadW / 2,
+          mainRoadW / 2
+        )
+
+        pushJunctionPad(
+          vx,
+          zNorth,
+          vWidth / 2,
+          mainRoadW / 2,
+          0.026,
+          roadGroups.site.pos,
+          roadGroups.site.idx
+        )
+        pushJunctionPad(
+          vx,
+          zSouth,
+          vWidth / 2,
+          mainRoadW / 2,
+          0.026,
+          roadGroups.site.pos,
+          roadGroups.site.idx
+        )
+      }
+
+      addSiteRoadSegment(xLeft - 14, zNorth, xLeft, zNorth, mainRoadW, false)
+      addSiteRoadSegment(xLeft - 14, zSouth, xLeft, zSouth, mainRoadW, false)
+      addSiteRoadSegment(xRight, zNorth, xRight + 14, zNorth, mainRoadW, false)
+      addSiteRoadSegment(xRight, zSouth, xRight + 14, zSouth, mainRoadW, false)
+    }
+
+    for (let r = 0; r < rowBoundsList.length - 1; r++) {
+      const upper = rowBoundsList[r]
+      const lower = rowBoundsList[r + 1]
+      if (Math.abs(lower.zNorth - upper.zSouth) < 120) {
+        addSiteRoadSegment(upper.xLeft, upper.zSouth, lower.xLeft, lower.zNorth, edgeRoadW, true)
+        addSiteRoadSegment(upper.xRight, upper.zSouth, lower.xRight, lower.zNorth, edgeRoadW, true)
+      }
+    }
+  }
+
   /* ---- VİLLA ARASI SİMETRİK BAKLAVA & GEÇİŞ YAYA YOLLARI ---- */
   const midZ = -120.5
   const topDiamondZ = -132.5
   const botDiamondZ = -108.5
-  const armOffset = 5.5 // Kesişimden sonra çaprazların başlamadan önceki düz yol mesafesi (m)
+  const armOffset = 5.5
 
-  // Yeni 3'lü blok ara koridor merkezleri (32m adımlı):
-  // Batı: 103.2 (sol), 135.2 (1. geniş), 167.2 (orta dar), 199.2 (2. geniş), 231.2 (sağ)
-  // Doğu: 299.2 (sol), 331.2 (1. geniş), 363.2 (orta dar), 395.2 (2. geniş), 427.2 (sağ)
   const wingLines = [
     { x0: 103.2, xW1: 135.2, xMid: 167.2, xW2: 199.2, xEnd: 231.2 }, // Batı Kanadı
     { x0: 299.2, xW1: 331.2, xMid: 363.2, xW2: 395.2, xEnd: 427.2 }  // Doğu Kanadı
@@ -458,10 +645,8 @@ export function buildWorld(scene, map) {
   const tmpMat = new THREE.Matrix4()
 
   /* ─────────────── 12 BÜYÜK KONUT BLOĞU ─────────────── */
-  const blocks = expandBlockRows()
   let placedBlocks = 0
-  for (const b of blocks) {
-    if (!inStage(b.x, b.z, 0)) continue
+  for (const b of stageBlocks) {
     placedBlocks++
 
     const built = createApartmentBlock({
@@ -491,10 +676,8 @@ export function buildWorld(scene, map) {
   }
 
   /* ─────────────── 64 VİLLA + BAHÇE ─────────────── */
-  const villas = expandVillaGrid()
   let placedVillas = 0
-  for (const v of villas) {
-    if (!inStage(v.x, v.z, 0)) continue
+  for (const v of stageVillas) {
     placedVillas++
 
     const built = createVilla({
@@ -513,7 +696,6 @@ export function buildWorld(scene, map) {
     tmpMat.setPosition(v.x, 0, v.z)
     collect(built.parts, tmpMat)
 
-    // Sadece 90° veya 270° dönüşlerde en-boy yer değiştirir (180° dönüşte değişmez)
     const isQuarterTurn = Math.abs(Math.sin(rot)) > 0.5
     const cw = isQuarterTurn ? v.d : v.w
     const cd = isQuarterTurn ? v.w : v.d
@@ -533,54 +715,33 @@ export function buildWorld(scene, map) {
     })
   }
 
-  /* ─────────────── MERKEZ PARK / SOSYAL TESİS ─────────────── */
+  /* ─────────────── MERKEZ PARK & 4 OYUN PARKI (CenterPark.js) ─────────────── */
   const cp = CENTER_PARK
   {
-    const parts = []
-    const clubNDim = cp.clubNorth || cp.club || { w: 18, d: 10 }
-    const clubSDim = cp.clubSouth || { w: 14, d: 9 }
-
-    // Geniş çim alan
-    parts.push({ geo: plane(cp.w, cp.d, 6, 0.06), mat: 'lawn' })
-
-    // Merkez dairesel süs havuzu
-    const poolGeo = new THREE.CylinderGeometry(cp.pool.r, cp.pool.r, 0.35, 32)
-    poolGeo.translate(0, 0.175, 0)
-    parts.push({ geo: poolGeo, mat: 'poolWater' })
-
-    const rimGeo = new THREE.CylinderGeometry(
-      cp.pool.r + 1.4, cp.pool.r + 1.4, 0.22, 32, 1, true
-    )
-    rimGeo.translate(0, 0.11, 0)
-    parts.push({ geo: rimGeo, mat: 'curb' })
-    addCollider(cp.cx, cp.cz, (cp.pool.r + 1.4) * 2, (cp.pool.r + 1.4) * 2, 0.4)
-
-    // 1. Sosyal Tesis Binası (Parkın kuzeybatı bölgesi)
-    const cnX = -14
-    const cnZ = -22
-    const clubN = box(clubNDim.w, 5.2, clubNDim.d, { x: 6, y: 6, z: 6 })
-    clubN.applyMatrix4(new THREE.Matrix4().makeTranslation(cnX, 0, cnZ))
-    parts.push({ geo: clubN, mat: 'villaWall' })
-
-    const clubNRoof = box(clubNDim.w + 1.2, 0.45, clubNDim.d + 1.2, { x: 1, y: 1, z: 1 })
-    clubNRoof.applyMatrix4(new THREE.Matrix4().makeTranslation(cnX, 5.2, cnZ))
-    parts.push({ geo: clubNRoof, mat: 'villaRoof' })
-    addCollider(cp.cx + cnX, cp.cz + cnZ, clubNDim.w, clubNDim.d, 5.6)
-
-    // 2. Sosyal Tesis Binası (Parkın güneybatı bölgesi)
-    const csX = -12
-    const csZ = 22
-    const clubS = box(clubSDim.w, 4.8, clubSDim.d, { x: 6, y: 6, z: 6 })
-    clubS.applyMatrix4(new THREE.Matrix4().makeTranslation(csX, 0, csZ))
-    parts.push({ geo: clubS, mat: 'villaWall' })
-
-    const clubSRoof = box(clubSDim.w + 1.2, 0.45, clubSDim.d + 1.2, { x: 1, y: 1, z: 1 })
-    clubSRoof.applyMatrix4(new THREE.Matrix4().makeTranslation(csX, 4.8, csZ))
-    parts.push({ geo: clubSRoof, mat: 'villaRoof' })
-    addCollider(cp.cx + csX, cp.cz + csZ, clubSDim.w, clubSDim.d, 5.2)
-
+    const builtPark = createCenterPark(cp)
     tmpMat.identity().setPosition(cp.cx, 0, cp.cz)
-    collect(parts, tmpMat)
+    collect(builtPark.parts, tmpMat)
+
+    for (const c of builtPark.colliders) {
+      colliders.push({
+        minX: cp.cx + c.minX,
+        maxX: cp.cx + c.maxX,
+        minZ: cp.cz + c.minZ,
+        maxZ: cp.cz + c.maxZ,
+        height: c.height
+      })
+    }
+
+    buildingsMesh.push({
+      userData: {
+        kind: 'park',
+        name: 'Mavişehir 1. Etap Orta Park',
+        height: 3.0,
+        levels: 1,
+        center: [cp.cx, cp.cz],
+        size: [cp.w, cp.d]
+      }
+    })
   }
 
   /* ---- malzeme grubu başına tek birleşik mesh ---- */
@@ -610,7 +771,7 @@ export function buildWorld(scene, map) {
 
   scene.add(buildingGroup)
   console.info(
-    `[1. Etap] ${placedBlocks} blok + ${placedVillas} villa → ` +
+    `[1. Etap] ${placedBlocks} blok + ${placedVillas} villa + Orta Park → ` +
     `${drawGroups} birleşik çizim grubu`
   )
 
