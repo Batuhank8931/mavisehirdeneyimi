@@ -21,6 +21,9 @@ export default defineConfig({
       ]
     }
   },
+  preview: {
+    allowedHosts: ['mavisehirdeneyimi.com', 'www.mavisehirdeneyimi.com']
+  },
   build: {
     target: 'es2022',
     outDir: 'dist',
