@@ -299,6 +299,14 @@ export function buildWorld(scene, map) {
     if (!line || line.length < 2) continue
     if (!ringInStage(line)) continue          // sınır dışı → render yok
 
+    // Villa bölgesinin (X: 95..445, Z: -162..-79) içindeki yamuk OSM yaya yollarını gizle
+    if (r.class === 'yaya') {
+      const inVillaZone = line.some(
+        ([x, z]) => x > 95 && x < 445 && z > -162 && z < -79
+      )
+      if (inVillaZone) continue
+    }
+
     const cls = roadGroups[r.class] ? r.class : 'site'
     const width = r.width || roadClassWidth[cls] || 7
     const half = width / 2
@@ -313,6 +321,56 @@ export function buildWorld(scene, map) {
         pushRibbon(shifted, walkW / 2, 0.12, walkGroups.pos, walkGroups.idx)
       }
     }
+  }
+
+  /* ---- VİLLA ARASI SİMETRİK BAKLAVA & GEÇİŞ YAYA YOLLARI ---- */
+  const midZ = -120.5
+  const topDiamondZ = -132.5
+  const botDiamondZ = -108.5
+  const armOffset = 5.5 // Kesişimden sonra çaprazların başlamadan önceki düz yol mesafesi (m)
+
+  // Yeni 3'lü blok ara koridor merkezleri (32m adımlı):
+  // Batı: 103.2 (sol), 135.2 (1. geniş), 167.2 (orta dar), 199.2 (2. geniş), 231.2 (sağ)
+  // Doğu: 299.2 (sol), 331.2 (1. geniş), 363.2 (orta dar), 395.2 (2. geniş), 427.2 (sağ)
+  const wingLines = [
+    { x0: 103.2, xW1: 135.2, xMid: 167.2, xW2: 199.2, xEnd: 231.2 }, // Batı Kanadı
+    { x0: 299.2, xW1: 331.2, xMid: 363.2, xW2: 395.2, xEnd: 427.2 }  // Doğu Kanadı
+  ]
+
+  for (const w of wingLines) {
+    pushRibbon([[w.x0 - 8, midZ], [w.xEnd + 8, midZ]], 0.85, 0.03, roadGroups.yaya.pos, roadGroups.yaya.idx)
+
+    for (const cx of [w.x0, w.xW1, w.xMid, w.xW2, w.xEnd]) {
+      pushRibbon([[cx, -162], [cx, -79]], 0.90, 0.03, roadGroups.yaya.pos, roadGroups.yaya.idx)
+    }
+
+    pushRibbon(
+      [
+        [w.x0 + armOffset, midZ],
+        [w.xW1, topDiamondZ],
+        [w.xMid - armOffset, midZ],
+        [w.xW1, botDiamondZ],
+        [w.x0 + armOffset, midZ]
+      ],
+      0.80,
+      0.03,
+      roadGroups.yaya.pos,
+      roadGroups.yaya.idx
+    )
+
+    pushRibbon(
+      [
+        [w.xMid + armOffset, midZ],
+        [w.xW2, topDiamondZ],
+        [w.xEnd - armOffset, midZ],
+        [w.xW2, botDiamondZ],
+        [w.xMid + armOffset, midZ]
+      ],
+      0.80,
+      0.03,
+      roadGroups.yaya.pos,
+      roadGroups.yaya.idx
+    )
   }
 
   const roadMats = {
@@ -444,19 +502,21 @@ export function buildWorld(scene, map) {
       d: v.d,
       h: v.h,
       garden: v.garden !== false,
+      adjLeft: v.adjLeft,
+      adjRight: v.adjRight,
       seed: v.row * 100 + v.col
     })
 
-    // Çiftteki iki ev 90° farklı yönde (kılavuzdaki çapraz çatı görünümü)
     const rot = v.rot || 0
     tmpMat.identity()
     if (rot) tmpMat.makeRotationY(rot)
     tmpMat.setPosition(v.x, 0, v.z)
     collect(built.parts, tmpMat)
 
-    // Çarpışma: döndürülmüş gövdenin eksen hizalı sınır kutusu
-    const cw = rot ? v.d : v.w
-    const cd = rot ? v.w : v.d
+    // Sadece 90° veya 270° dönüşlerde en-boy yer değiştirir (180° dönüşte değişmez)
+    const isQuarterTurn = Math.abs(Math.sin(rot)) > 0.5
+    const cw = isQuarterTurn ? v.d : v.w
+    const cd = isQuarterTurn ? v.w : v.d
     addCollider(v.x, v.z, cw, cd, v.h)
 
     buildingsMesh.push({
@@ -477,35 +537,47 @@ export function buildWorld(scene, map) {
   const cp = CENTER_PARK
   {
     const parts = []
+    const clubNDim = cp.clubNorth || cp.club || { w: 18, d: 10 }
+    const clubSDim = cp.clubSouth || { w: 14, d: 9 }
 
-    // çim alan
-    parts.push({ geo: plane(cp.w, cp.d, 6, 0.07), mat: 'lawn' })
+    // Geniş çim alan
+    parts.push({ geo: plane(cp.w, cp.d, 6, 0.06), mat: 'lawn' })
 
-    // havuz (dairesel, biraz yüksek kenar)
+    // Merkez dairesel süs havuzu
     const poolGeo = new THREE.CylinderGeometry(cp.pool.r, cp.pool.r, 0.35, 32)
     poolGeo.translate(0, 0.175, 0)
     parts.push({ geo: poolGeo, mat: 'poolWater' })
 
-    // havuz çevresi bordür
     const rimGeo = new THREE.CylinderGeometry(
       cp.pool.r + 1.4, cp.pool.r + 1.4, 0.22, 32, 1, true
     )
     rimGeo.translate(0, 0.11, 0)
     parts.push({ geo: rimGeo, mat: 'curb' })
+    addCollider(cp.cx, cp.cz, (cp.pool.r + 1.4) * 2, (cp.pool.r + 1.4) * 2, 0.4)
 
-    // sosyal tesis binası (parkın kuzey kenarında)
-    const club = box(cp.club.w, 5.5, cp.club.d, { x: 6, y: 6, z: 6 })
-    club.applyMatrix4(
-      new THREE.Matrix4().makeTranslation(0, 0, -cp.d / 2 + cp.club.d / 2 + 4)
-    )
-    parts.push({ geo: club, mat: 'villaWall' })
+    // 1. Sosyal Tesis Binası (Parkın kuzeybatı bölgesi)
+    const cnX = -14
+    const cnZ = -22
+    const clubN = box(clubNDim.w, 5.2, clubNDim.d, { x: 6, y: 6, z: 6 })
+    clubN.applyMatrix4(new THREE.Matrix4().makeTranslation(cnX, 0, cnZ))
+    parts.push({ geo: clubN, mat: 'villaWall' })
 
-    // tesis çatısı
-    const clubRoof = box(cp.club.w + 1.2, 0.4, cp.club.d + 1.2, { x: 1, y: 1, z: 1 })
-    clubRoof.applyMatrix4(
-      new THREE.Matrix4().makeTranslation(0, 5.5, -cp.d / 2 + cp.club.d / 2 + 4)
-    )
-    parts.push({ geo: clubRoof, mat: 'villaRoof' })
+    const clubNRoof = box(clubNDim.w + 1.2, 0.45, clubNDim.d + 1.2, { x: 1, y: 1, z: 1 })
+    clubNRoof.applyMatrix4(new THREE.Matrix4().makeTranslation(cnX, 5.2, cnZ))
+    parts.push({ geo: clubNRoof, mat: 'villaRoof' })
+    addCollider(cp.cx + cnX, cp.cz + cnZ, clubNDim.w, clubNDim.d, 5.6)
+
+    // 2. Sosyal Tesis Binası (Parkın güneybatı bölgesi)
+    const csX = -12
+    const csZ = 22
+    const clubS = box(clubSDim.w, 4.8, clubSDim.d, { x: 6, y: 6, z: 6 })
+    clubS.applyMatrix4(new THREE.Matrix4().makeTranslation(csX, 0, csZ))
+    parts.push({ geo: clubS, mat: 'villaWall' })
+
+    const clubSRoof = box(clubSDim.w + 1.2, 0.45, clubSDim.d + 1.2, { x: 1, y: 1, z: 1 })
+    clubSRoof.applyMatrix4(new THREE.Matrix4().makeTranslation(csX, 4.8, csZ))
+    parts.push({ geo: clubSRoof, mat: 'villaRoof' })
+    addCollider(cp.cx + csX, cp.cz + csZ, clubSDim.w, clubSDim.d, 5.2)
 
     tmpMat.identity().setPosition(cp.cx, 0, cp.cz)
     collect(parts, tmpMat)

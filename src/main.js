@@ -58,8 +58,26 @@ let minimap = null
 let running = false
 let lastTime = performance.now()
 
+/* ----------------------------------------------- kuşbakışı (M tuşu) durumu */
+let overviewMode = false
+const overviewPos = { x: 270, y: 310, z: -120 }
+
+window.addEventListener('keydown', (e) => {
+  if (e.code === 'KeyM' && world && player) {
+    overviewMode = !overviewMode
+    if (overviewMode) {
+      // Kuşbakışı açıldığında haritanın tam merkezine konumlan
+      overviewPos.x = world.center?.x ?? 270
+      overviewPos.y = 310
+      overviewPos.z = world.center?.z ?? -120
+      districtEl.textContent = 'MAVİŞEHİR · KUŞBAKIŞI HARİTA (M: Çıkış)'
+    } else {
+      districtEl.textContent = 'MAVİŞEHİR · PAMUKKALE'
+    }
+  }
+})
+
 /* ------------------------------------------------------- tanılama kancası */
-// Geliştirme ve otomatik test için sahne durumunu dışarıya açar.
 const diag = {
   buildings: 0,
   roads: 0,
@@ -85,7 +103,6 @@ const diag = {
   _camera: null,
   _THREE: THREE,
 
-  /** Test kancası: verilen girdiyi belirtilen süre zorla uygular. */
   simulate(axis, ms) {
     this._simulation = { axis, until: performance.now() + ms }
   },
@@ -120,7 +137,6 @@ function boot() {
       loaderStatus.textContent = 'Dünya kuruluyor…'
       const stats = map.stats || {}
 
-      // Sahneyi bir sonraki karede kur — yükleme ekranı donmasın
       requestAnimationFrame(() => {
         try {
           setMaxAnisotropy(renderer.capabilities.getMaxAnisotropy())
@@ -205,7 +221,6 @@ function findSpawn(worldRef, colliderRef) {
   const cz = worldRef.center.z
   const candidates = []
 
-  // Merkez çevresinde spiral arama
   for (let ring = 0; ring < 60; ring++) {
     const rad = ring * 8
     const steps = ring === 0 ? 1 : Math.max(8, Math.floor(ring * 6))
@@ -263,7 +278,6 @@ window.addEventListener('resize', onResize)
 let fpsAccum = 0
 let fpsFrames = 0
 
-/** Girdiyi güvenli sayıya indirger (eksik alan NaN üretmesin). */
 function safeAxis(a) {
   return {
     forward: Number.isFinite(a?.forward) ? a.forward : 0,
@@ -276,69 +290,84 @@ function animate(now) {
 
   const raw = (now - lastTime) / 1000
   lastTime = now
-  // Büyük sıçramaları (sekme değişimi) kırp
   const dt = Math.min(Math.max(raw, 0), 0.05)
 
   if (!world || !player) return
 
   /* --- girdi --- */
   const mouse = input.consumeMouse()
-  if (running) {
-    shoulderCam.look(mouse.dx, mouse.dy)
-    shoulderCam.zoom(input.consumeWheel())
-  }
+  const wheel = input.consumeWheel()
 
-  let effAxis = safeAxis(running ? input.moveAxis() : { forward: 0, strafe: 0 })
-  let effRunning = running && input.running
-  let jump = running && input.consumeJump()
+  if (overviewMode) {
+    // KUŞBAKIŞI HARİTA MODU: Karakter sabit kalır, WASD kamerayı harita üzerinde gezdirir
+    const axis = safeAxis(running ? input.moveAxis() : { forward: 0, strafe: 0 })
+    const panSpeed = (running && input.running ? 260 : 130) * dt
+    overviewPos.x += axis.strafe * panSpeed
+    overviewPos.z -= axis.forward * panSpeed
 
-  // Test kancası: zorlanmış girdi
-  if (diag._simulation) {
-    if (performance.now() < diag._simulation.until) {
-      effAxis = safeAxis(diag._simulation.axis)
-      effRunning = !!diag._simulation.axis?.running
-      if (diag._simulation.axis?.jump) jump = true
-    } else {
-      diag._simulation = null
+    // Fare tekerleği ile yakınlaş / uzaklaş (40m .. 650m yükseklik)
+    if (wheel !== 0) {
+      overviewPos.y = Math.min(650, Math.max(40, overviewPos.y + wheel * 0.25))
     }
+
+    // Tam tepeden (uydu fotoğrafı gibi kuzey üstte olacak şekilde) bak
+    camera.position.set(overviewPos.x, overviewPos.y, overviewPos.z + 0.01)
+    camera.up.set(0, 0, -1)
+    camera.lookAt(overviewPos.x, 0, overviewPos.z)
+  } else {
+    // NORMAL OYUN MODU
+    camera.up.set(0, 1, 0)
+
+    if (running) {
+      shoulderCam.look(mouse.dx, mouse.dy)
+      shoulderCam.zoom(wheel)
+    }
+
+    let effAxis = safeAxis(running ? input.moveAxis() : { forward: 0, strafe: 0 })
+    let effRunning = running && input.running
+    let jump = running && input.consumeJump()
+
+    if (diag._simulation) {
+      if (performance.now() < diag._simulation.until) {
+        effAxis = safeAxis(diag._simulation.axis)
+        effRunning = !!diag._simulation.axis?.running
+        if (diag._simulation.axis?.jump) jump = true
+      } else {
+        diag._simulation = null
+      }
+    }
+
+    player.update(dt, effAxis, effRunning, jump, shoulderCam.smoothYaw)
+
+    const dx = player.hVel.x * dt
+    const dz = player.hVel.z * dt
+    const moved = collider.move(
+      player.root.position.x,
+      player.root.position.z,
+      dx,
+      dz,
+      player.radius
+    )
+
+    if (moved.hitX) player.hVel.x = 0
+    if (moved.hitZ) player.hVel.z = 0
+
+    player.root.position.x = moved.x
+    player.root.position.z = moved.z
+    player.pos.x = moved.x
+    player.pos.z = moved.z
+
+    shoulderCam.update(dt, player.root.position, collider)
   }
 
-  /* --- oyuncu --- */
-  player.update(dt, effAxis, effRunning, jump, shoulderCam.smoothYaw)
-
-  /* --- çarpışma (sliding) --- */
-  const dx = player.hVel.x * dt
-  const dz = player.hVel.z * dt
-  const moved = collider.move(
-    player.root.position.x,
-    player.root.position.z,
-    dx,
-    dz,
-    player.radius
-  )
-
-  // Engellenen eksende hızı sıfırla (duvara yapışmasın)
-  if (moved.hitX) player.hVel.x = 0
-  if (moved.hitZ) player.hVel.z = 0
-
-  player.root.position.x = moved.x
-  player.root.position.z = moved.z
-  player.pos.x = moved.x
-  player.pos.z = moved.z
-
-  /* --- kamera --- */
-  shoulderCam.update(dt, player.root.position, collider)
-
-  // Sky küresini kameraya taşı: kamera her zaman kürenin merkezinde kalsın,
-  // böylece küre yüzeyi hiçbir zaman far düzlemine yaklaşmaz.
   if (world.sky) world.sky.position.copy(camera.position)
 
   /* --- mini-map --- */
   if (minimap) {
     minimap.draw(
-      player.root.position.x,
-      player.root.position.z,
-      shoulderCam.smoothYaw,
+      overviewMode ? overviewPos.x : player.root.position.x,
+      overviewMode ? overviewPos.z : player.root.position.z,
+      overviewMode ? 0 : shoulderCam.smoothYaw,
       player.horizontalSpeed
     )
   }
@@ -355,8 +384,9 @@ function animate(now) {
   }
 
   speedEl.innerHTML = (player.horizontalSpeed * 3.6).toFixed(1) + '<em>km/s</em>'
-  coordsEl.textContent =
-    Math.round(player.root.position.x) + ', ' + Math.round(player.root.position.z)
+  coordsEl.textContent = overviewMode
+    ? `${Math.round(overviewPos.x)}, ${Math.round(overviewPos.z)} (Y:${Math.round(overviewPos.y)})`
+    : `${Math.round(player.root.position.x)}, ${Math.round(player.root.position.z)}`
 
   renderer.render(scene, camera)
 
