@@ -1,0 +1,370 @@
+/**
+ * main.js — Mavişehir 3D açık dünya motoru.
+ *
+ * Render döngüsü, oyuncu-kamera-çarpışma entegrasyonu ve HUD.
+ */
+
+import * as THREE from 'three'
+import { Input } from './input.js'
+import { Collider } from './collision.js'
+import { Player } from './player.js'
+import { ShoulderCamera } from './camera.js'
+import { Minimap } from './minimap.js'
+import { buildWorld, setMaxAnisotropy } from './world.js'
+
+const MAP_URL = './data/mavisehir_map_streets.json'
+
+/* ------------------------------------------------------------------ DOM */
+const canvas = document.getElementById('scene')
+const loaderEl = document.getElementById('loader')
+const loaderStatus = document.getElementById('loader-status')
+const startOverlay = document.getElementById('start-overlay')
+const startBtn = document.getElementById('start-btn')
+const hud = document.getElementById('hud')
+const fpsEl = document.getElementById('fps')
+const speedEl = document.getElementById('speed')
+const coordsEl = document.getElementById('coords')
+const districtEl = document.getElementById('district')
+
+/* --------------------------------------------------------------- renderer */
+const renderer = new THREE.WebGLRenderer({
+  canvas,
+  antialias: true,
+  powerPreference: 'high-performance'
+})
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.75))
+renderer.setSize(window.innerWidth, window.innerHeight)
+renderer.shadowMap.enabled = true
+renderer.shadowMap.type = THREE.PCFShadowMap
+renderer.toneMapping = THREE.ACESFilmicToneMapping
+renderer.toneMappingExposure = 1.02
+renderer.outputColorSpace = THREE.SRGBColorSpace
+
+const scene = new THREE.Scene()
+const camera = new THREE.PerspectiveCamera(
+  68,
+  window.innerWidth / window.innerHeight,
+  0.1,
+  4200
+)
+
+/* -------------------------------------------------------------- durumlar */
+let world = null
+let collider = null
+let player = null
+const shoulderCam = new ShoulderCamera(camera)
+const input = new Input(canvas)
+let minimap = null
+let running = false
+let lastTime = performance.now()
+
+/* ------------------------------------------------------- tanılama kancası */
+// Geliştirme ve otomatik test için sahne durumunu dışarıya açar.
+const diag = {
+  buildings: 0,
+  roads: 0,
+  parks: 0,
+  colliders: 0,
+  meshCount: 0,
+  kinds: {},
+  highriseHeights: [],
+  villaHeights: [],
+  spawn: null,
+  webgl: null,
+  drawCalls: null,
+  triangles: null,
+  fps: null,
+  minimapDrawn: false,
+  _simulation: null,
+  _player: null,
+  _cam: null,
+  _collider: null,
+  _world: null,
+  _scene: null,
+  _renderer: null,
+  _camera: null,
+  _THREE: THREE,
+
+  /** Test kancası: verilen girdiyi belirtilen süre zorla uygular. */
+  simulate(axis, ms) {
+    this._simulation = { axis, until: performance.now() + ms }
+  },
+
+  getPlayerState() {
+    if (!player) return { x: 0, y: 0, z: 0, speed: 0 }
+    return {
+      x: player.root.position.x,
+      y: player.root.position.y,
+      z: player.root.position.z,
+      speed: player.horizontalSpeed
+    }
+  },
+
+  getPerf() {
+    return { fps: this.fps, drawCalls: this.drawCalls, triangles: this.triangles }
+  }
+}
+window.__MAVISEHIR__ = diag
+
+/* ----------------------------------------------------------------- yükleme */
+async function loadMap() {
+  loaderStatus.textContent = 'Harita verisi alınıyor…'
+  const res = await fetch(MAP_URL)
+  if (!res.ok) throw new Error(`Harita yüklenemedi (HTTP ${res.status})`)
+  return res.json()
+}
+
+function boot() {
+  loadMap()
+    .then((map) => {
+      loaderStatus.textContent = 'Dünya kuruluyor…'
+      const stats = map.stats || {}
+
+      // Sahneyi bir sonraki karede kur — yükleme ekranı donmasın
+      requestAnimationFrame(() => {
+        try {
+          setMaxAnisotropy(renderer.capabilities.getMaxAnisotropy())
+          world = buildWorld(scene, map)
+          collider = new Collider(world.colliders, world.bounds)
+
+          player = new Player()
+          const spawn = findSpawn(world, collider)
+          player.setPosition(spawn.x, spawn.z)
+          player.facing = Math.PI
+          player.root.rotation.y = player.facing
+          scene.add(player.root)
+
+          minimap = new Minimap(document.getElementById('minimap'), world, map)
+
+          shoulderCam.yaw = 0
+          shoulderCam.pitch = -0.05
+          shoulderCam.update(1 / 60, player.root.position, collider)
+
+          districtEl.textContent = 'MAVİŞEHİR · PAMUKKALE'
+
+          /* --- tanılama verileri --- */
+          diag._player = player
+          diag._cam = shoulderCam
+          diag._collider = collider
+          diag._world = world
+          diag._scene = scene
+          diag._renderer = renderer
+          diag._camera = camera
+          diag.buildings = world.buildings.length
+          diag.roads = (map.roads || []).length
+          diag.parks = (map.parks || []).length
+          diag.colliders = world.colliders.length
+          diag.meshCount = scene.children.length
+          diag.spawn = { x: Math.round(spawn.x), z: Math.round(spawn.z) }
+
+          const byKind = {}
+          for (const b of map.buildings || []) {
+            byKind[b.kind] = (byKind[b.kind] || 0) + 1
+          }
+          diag.kinds = byKind
+
+          for (const m of world.buildings) {
+            if (m.userData.kind === 'highrise') diag.highriseHeights.push(m.userData.height)
+            if (m.userData.kind === 'villa') diag.villaHeights.push(m.userData.height)
+          }
+
+          try {
+            const gl = renderer.getContext()
+            diag.webgl = gl.getParameter(gl.VERSION) + ' | ' + gl.getParameter(gl.RENDERER)
+          } catch {
+            diag.webgl = 'alınamadı'
+          }
+
+          loaderStatus.textContent = 'Hazır'
+          console.info(
+            `[Mavişehir 3D] ${world.counts.buildings} bina, ` +
+              `${world.counts.roads} yol, ${world.counts.parks} park · ` +
+              `istatistik: ${JSON.stringify(stats.buildings_by_kind || {})}`
+          )
+
+          setTimeout(() => {
+            loaderEl.classList.add('fade')
+            setTimeout(() => loaderEl.classList.add('hidden'), 620)
+            startOverlay.classList.remove('hidden')
+          }, 220)
+        } catch (err) {
+          console.error(err)
+          loaderStatus.textContent = 'Hata: ' + err.message
+        }
+      })
+    })
+    .catch((err) => {
+      console.error(err)
+      loaderStatus.textContent = 'Hata: ' + err.message
+    })
+}
+
+/** Bina içine düşmeyen bir başlangıç noktası seçer. */
+function findSpawn(worldRef, colliderRef) {
+  const cx = worldRef.center.x
+  const cz = worldRef.center.z
+  const candidates = []
+
+  // Merkez çevresinde spiral arama
+  for (let ring = 0; ring < 60; ring++) {
+    const rad = ring * 8
+    const steps = ring === 0 ? 1 : Math.max(8, Math.floor(ring * 6))
+    for (let i = 0; i < steps; i++) {
+      const a = (i / steps) * Math.PI * 2
+      candidates.push([cx + Math.cos(a) * rad, cz + Math.sin(a) * rad])
+    }
+  }
+
+  for (const [x, z] of candidates) {
+    if (!colliderRef.hits(x, z, 1.4)) return { x, z }
+  }
+  return { x: cx, z: cz }
+}
+
+/* ------------------------------------------------------------- pointerlock */
+function beginPlay() {
+  startOverlay.classList.add('hidden')
+  hud.classList.remove('hidden')
+  input.requestLock()
+}
+
+startBtn.addEventListener('click', (e) => {
+  e.stopPropagation()
+  beginPlay()
+})
+startOverlay.addEventListener('click', beginPlay)
+
+canvas.addEventListener('click', () => {
+  if (!input.locked && player) input.requestLock()
+})
+
+input.onLockChange = (locked) => {
+  running = locked
+  if (locked) {
+    hud.classList.remove('hidden')
+    startOverlay.classList.add('hidden')
+  } else if (player) {
+    startOverlay.classList.remove('hidden')
+  }
+}
+
+/* ------------------------------------------------------------------- resize */
+function onResize() {
+  const w = window.innerWidth
+  const h = window.innerHeight
+  camera.aspect = w / h
+  camera.updateProjectionMatrix()
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.75))
+  renderer.setSize(w, h)
+}
+window.addEventListener('resize', onResize)
+
+/* -------------------------------------------------------------- ana döngü */
+let fpsAccum = 0
+let fpsFrames = 0
+
+/** Girdiyi güvenli sayıya indirger (eksik alan NaN üretmesin). */
+function safeAxis(a) {
+  return {
+    forward: Number.isFinite(a?.forward) ? a.forward : 0,
+    strafe: Number.isFinite(a?.strafe) ? a.strafe : 0
+  }
+}
+
+function animate(now) {
+  requestAnimationFrame(animate)
+
+  const raw = (now - lastTime) / 1000
+  lastTime = now
+  // Büyük sıçramaları (sekme değişimi) kırp
+  const dt = Math.min(Math.max(raw, 0), 0.05)
+
+  if (!world || !player) return
+
+  /* --- girdi --- */
+  const mouse = input.consumeMouse()
+  if (running) {
+    shoulderCam.look(mouse.dx, mouse.dy)
+    shoulderCam.zoom(input.consumeWheel())
+  }
+
+  let effAxis = safeAxis(running ? input.moveAxis() : { forward: 0, strafe: 0 })
+  let effRunning = running && input.running
+  let jump = running && input.consumeJump()
+
+  // Test kancası: zorlanmış girdi
+  if (diag._simulation) {
+    if (performance.now() < diag._simulation.until) {
+      effAxis = safeAxis(diag._simulation.axis)
+      effRunning = !!diag._simulation.axis?.running
+      if (diag._simulation.axis?.jump) jump = true
+    } else {
+      diag._simulation = null
+    }
+  }
+
+  /* --- oyuncu --- */
+  player.update(dt, effAxis, effRunning, jump, shoulderCam.smoothYaw)
+
+  /* --- çarpışma (sliding) --- */
+  const dx = player.hVel.x * dt
+  const dz = player.hVel.z * dt
+  const moved = collider.move(
+    player.root.position.x,
+    player.root.position.z,
+    dx,
+    dz,
+    player.radius
+  )
+
+  // Engellenen eksende hızı sıfırla (duvara yapışmasın)
+  if (moved.hitX) player.hVel.x = 0
+  if (moved.hitZ) player.hVel.z = 0
+
+  player.root.position.x = moved.x
+  player.root.position.z = moved.z
+  player.pos.x = moved.x
+  player.pos.z = moved.z
+
+  /* --- kamera --- */
+  shoulderCam.update(dt, player.root.position, collider)
+
+  // Sky küresini kameraya taşı: kamera her zaman kürenin merkezinde kalsın,
+  // böylece küre yüzeyi hiçbir zaman far düzlemine yaklaşmaz.
+  if (world.sky) world.sky.position.copy(camera.position)
+
+  /* --- mini-map --- */
+  if (minimap) {
+    minimap.draw(
+      player.root.position.x,
+      player.root.position.z,
+      shoulderCam.smoothYaw,
+      player.horizontalSpeed
+    )
+  }
+
+  /* --- HUD --- */
+  fpsAccum += raw
+  fpsFrames++
+  if (fpsAccum >= 0.4) {
+    const fps = Math.round(fpsFrames / fpsAccum)
+    fpsEl.textContent = fps
+    diag.fps = fps
+    fpsAccum = 0
+    fpsFrames = 0
+  }
+
+  speedEl.innerHTML = (player.horizontalSpeed * 3.6).toFixed(1) + '<em>km/s</em>'
+  coordsEl.textContent =
+    Math.round(player.root.position.x) + ', ' + Math.round(player.root.position.z)
+
+  renderer.render(scene, camera)
+
+  /* --- tanılama: render istatistikleri --- */
+  diag.drawCalls = renderer.info.render.calls
+  diag.triangles = renderer.info.render.triangles
+  diag.minimapDrawn = !!minimap
+}
+
+requestAnimationFrame(animate)
+boot()

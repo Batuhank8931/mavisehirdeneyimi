@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Mavişehir 3D — Open World</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230f1419'/%3E%3Cpath d='M8 23V13l5-4 5 4v10z' fill='%23ffb347'/%3E%3Cpath d='M20 23V17h4v6z' fill='%238fa0b0'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="./src/style.css" />
+</head>
+<body>
+  <canvas id="scene"></canvas>
+
+  <!-- Yükleme ekranı -->
+  <div id="loader">
+    <div class="loader-box">
+      <h1>MAVİŞEHİR<span>3D</span></h1>
+      <p id="loader-status">Harita yükleniyor…</p>
+      <div class="bar"><i></i></div>
+    </div>
+  </div>
+
+  <!-- Başlangıç / kilit ekranı -->
+  <div id="start-overlay" class="hidden">
+    <div class="start-box">
+      <h2>MAVİŞEHİR <span>3D</span></h2>
+      <p class="sub">Karşıyaka · Pamukkale Sitesi ve çevresi</p>
+      <button id="start-btn">GEZİNTİYE BAŞLA</button>
+      <ul class="keys">
+        <li><b>W A S D</b> yürü</li>
+        <li><b>Shift</b> koş</li>
+        <li><b>Space</b> zıpla</li>
+        <li><b>Fare</b> etrafa bak</li>
+        <li><b>Tekerlek</b> yakınlaş / uzaklaş</li>
+        <li><b>Esc</b> imleci serbest bırak</li>
+      </ul>
+    </div>
+  </div>
+
+  <!-- HUD -->
+  <div id="hud" class="hidden">
+    <div id="crosshair"></div>
+
+    <div id="minimap-wrap">
+      <canvas id="minimap" width="360" height="360"></canvas>
+      <div class="mm-ring"></div>
+      <div class="mm-n">N</div>
+    </div>
+
+    <div id="stats">
+      <div class="row"><span class="k">FPS</span><span class="v" id="fps">--</span></div>
+      <div class="row"><span class="k">HIZ</span><span class="v" id="speed">0.0<em>km/s</em></span></div>
+      <div class="row"><span class="k">KONUM</span><span class="v" id="coords">0, 0</span></div>
+    </div>
+
+    <div id="district">MAVİŞEHİR</div>
+
+    <div id="hint">
+      <span><b>WASD</b> yürü</span>
+      <span><b>Shift</b> koş</span>
+      <span><b>Space</b> zıpla</span>
+      <span><b>Tekerlek</b> zoom</span>
+      <span><b>Esc</b> çık</span>
+    </div>
+  </div>
+
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>
