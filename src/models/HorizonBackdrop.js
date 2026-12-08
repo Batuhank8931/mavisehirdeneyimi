@@ -646,5 +646,199 @@ export function createHorizonBackdrop({
   group.userData.seed = seed
   group.userData.center = { x: centerX, z: centerZ }
 
+  /* ── 6. Atmosfer hedefleri ──
+     Gün/gece döngüsü her karede bu referanslar üzerinden yalnızca renk
+     çarpanı yazar; her karede `traverse` çağrısı YAPILMAZ. */
+  group.userData.atmosphereTargets = buildAtmosphereTargets(group)
+
   return group
+}
+
+/* ══════════════════════════════════ 3. ATMOSFER (gün / gece tonlaması) */
+
+/**
+ * Tüm ufuk dekoru malzemeleri `vertexColors: true` + beyaz `material.color` ile
+ * pişirilir. Dolayısıyla `material.color` global bir ÇARPANDIR: onu günün saatine
+ * göre koyulaştırmak / tonlamak için geometriye hiç dokunmamız gerekmez.
+ */
+const ATMO_BASE_COLOR_KEY = '__atmoBaseColor'
+
+/** Bir mesh'in ilk (beyaz) taban rengini bir kez hatırla — kare başına ayırma yok. */
+function rememberBaseColor(obj) {
+  const mat = obj && obj.material
+  if (!mat || !mat.color) return null
+  let base = obj.userData[ATMO_BASE_COLOR_KEY]
+  if (!base) {
+    base = mat.color.clone()
+    obj.userData[ATMO_BASE_COLOR_KEY] = base
+  }
+  return base
+}
+
+/**
+ * Ufuk dekorundaki çocukları isimlerine göre sınıflandırır.
+ * (Yalnızca dekor kurulurken bir kez çağrılır.)
+ */
+function buildAtmosphereTargets(group) {
+  const targets = {
+    ridges: [],
+    farLand: null,
+    sea: null,
+    cityBoxes: null,
+    cityLights: null
+  }
+  group.traverse((child) => {
+    if (!child.isMesh && !child.isPoints) return
+    rememberBaseColor(child)
+    const name = child.name || ''
+    if (child.isPoints) {
+      if (name === 'horizon-city-lights') targets.cityLights = child
+      return
+    }
+    if (name === 'horizon-sea') targets.sea = child
+    else if (name === 'horizon-far-land') targets.farLand = child
+    else if (name === 'horizon-city') targets.cityBoxes = child
+    else if (name.indexOf('horizon-ridge') === 0) targets.ridges.push(child)
+  })
+  return targets
+}
+
+// Kare başına ayırma yapmamak için modül kapsamında yazma alanları
+const _atmoWork = new THREE.Color(0xffffff)
+const _atmoSeaTint = new THREE.Color(0xffffff)
+const ATMO_WHITE = new THREE.Color(0xffffff)
+const ATMO_SEA_WARM = new THREE.Color(0xffb27a)
+const ATMO_LIGHTS_DAY = new THREE.Color(0xffd9a0)
+const ATMO_LIGHTS_NIGHT = new THREE.Color(0xffb45c)
+
+/** Tek bir mesh'e tint × koyulaştırma çarpanı uygula (ayırma yok). */
+function applyTint(obj, tint, k) {
+  const mat = obj && obj.material
+  if (!mat || !mat.color) return
+  const base = rememberBaseColor(obj) || ATMO_WHITE
+  _atmoWork.copy(base).multiply(tint).multiplyScalar(k)
+  mat.color.copy(_atmoWork)
+}
+
+/**
+ * Pişirilmiş ufuk dekorunu günün saatine göre tonlar.
+ *
+ * Eksik/boş seçeneklerle çağrıldığında hiçbir şey yapmaz ve hata atmaz;
+ * her karede çağrılabilir (ayırma yapmaz).
+ *
+ * @param {THREE.Group} group createHorizonBackdrop()'un döndürdüğü grup
+ * @param {{ tint?: THREE.Color, nightness?: number, sunDir?: THREE.Vector3, hazeStrength?: number }} [options]
+ */
+export function setBackdropAtmosphere(group, options) {
+  if (!group || !group.userData) return
+  const opts = options || {}
+
+  const tint = opts.tint && opts.tint.isColor ? opts.tint : ATMO_WHITE
+  let night = Number(opts.nightness)
+  if (!Number.isFinite(night)) night = 0
+  night = clamp01(night)
+  let haze = Number(opts.hazeStrength)
+  haze = Number.isFinite(haze) ? Math.max(0.1, Math.min(2.5, haze)) : 1
+  const sunDir =
+    opts.sunDir && Number.isFinite(opts.sunDir.y) ? opts.sunDir : null
+
+  let targets = group.userData.atmosphereTargets
+  if (!targets) {
+    targets = buildAtmosphereTargets(group)
+    group.userData.atmosphereTargets = targets
+  }
+
+  // Gece koyulaştırma katsayıları (0 → gündüz görünümü korunur)
+  const ridgeK = 1 - night * 0.68
+  const boxK = 1 - night * 0.56
+  const seaK = 1 - night * 0.66
+
+  for (let i = 0; i < targets.ridges.length; i++) {
+    applyTint(targets.ridges[i], tint, ridgeK)
+  }
+  if (targets.farLand) applyTint(targets.farLand, tint, ridgeK * 0.95)
+  if (targets.cityBoxes) applyTint(targets.cityBoxes, tint, boxK)
+
+  // Deniz: gece koyulaşır; güneş ufka yaklaşınca yansıma sıcaklaşır.
+  if (targets.sea) {
+    let lowSun = 0
+    if (sunDir) lowSun = clamp01(1 - sunDir.y / 0.30)
+    _atmoSeaTint.copy(tint).lerp(ATMO_SEA_WARM, lowSun * 0.30 * haze)
+    applyTint(targets.sea, _atmoSeaTint, seaK)
+  }
+
+  // Uzak şehir pencereleri: gece daha parlak ve daha sıcak
+  const lights = targets.cityLights
+  if (lights && lights.material) {
+    const mat = lights.material
+    if (mat.color) mat.color.copy(ATMO_LIGHTS_DAY).lerp(ATMO_LIGHTS_NIGHT, night)
+    mat.opacity = Math.min(0.95, 0.42 + night * 0.50)
+    mat.size = 2.0 + night * 1.0
+  }
+}
+
+/* ══════════════════════════════════════════════════════ 4. YILDIZ ALANI */
+
+/**
+ * Tek bir `THREE.Points` ile deterministik yıldız alanı (üst yarıküre).
+ * `material.opacity` 0'dan başlar → gündüz tamamen görünmez.
+ *
+ * @param {{ radius?: number, count?: number, seed?: number }} [opts]
+ * @returns {THREE.Points} 'stars' adlı nokta bulutu
+ */
+export function createStarField({ radius = 2400, count = 900, seed = 7 } = {}) {
+  const n = Math.max(1, Math.floor(Number(count)) || 1)
+  const r = Number.isFinite(Number(radius)) && Number(radius) > 0 ? Number(radius) : 2400
+  const rng = makeRng(Number.isFinite(Number(seed)) ? Number(seed) : 7)
+
+  const positions = new Float32Array(n * 3)
+  const colors = new Float32Array(n * 3)
+
+  for (let i = 0; i < n; i++) {
+    // y düzgün dağılımlı → küre yüzeyinde alanı düzgün dağıtır.
+    // y > 0.02 → ufkun altında yıldız yok.
+    const y = 0.02 + rng() * 0.98
+    const phi = rng() * Math.PI * 2
+    const rr = Math.sqrt(Math.max(0, 1 - y * y))
+    const rad = r * (0.96 + rng() * 0.06)
+
+    positions[i * 3] = Math.cos(phi) * rr * rad
+    positions[i * 3 + 1] = y * rad
+    positions[i * 3 + 2] = Math.sin(phi) * rr * rad
+
+    // Parlaklık + hafif sıcak/soğuk renk değişimi (deterministik)
+    const bright = 0.55 + rng() * 0.45
+    const warmShift = rng() * 0.18
+    colors[i * 3] = clamp01(bright + warmShift * 0.35)
+    colors[i * 3 + 1] = clamp01(bright - warmShift * 0.10)
+    colors[i * 3 + 2] = clamp01(bright - warmShift * 0.45)
+  }
+
+  const geo = new THREE.BufferGeometry()
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3))
+  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3))
+  geo.computeBoundingSphere()
+
+  const mat = new THREE.PointsMaterial({
+    color: 0xffffff,
+    vertexColors: true,
+    size: 1.6,
+    sizeAttenuation: false,
+    transparent: true,
+    opacity: 0, // gündüz görünmez — döngü gece değerini yazar
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    fog: false,
+    toneMapped: false
+  })
+
+  const stars = new THREE.Points(geo, mat)
+  stars.name = 'stars'
+  stars.frustumCulled = false
+  stars.renderOrder = -1
+  stars.castShadow = false
+  stars.receiveShadow = false
+  stars.visible = false
+
+  return stars
 }

@@ -1,22 +1,3 @@
-/**
- * props.js — Mavişehir 1. Etap ÇEVRE PROPLARI (bitkilendirme + park etmiş araçlar).
- *
- * Bu modül `world.js` tarafından, yol/kaldırım geometrisi ve bina yerleşimi
- * hazır olduktan sonra çağrılır. Sorumlulukları:
- *
- *   • Yol kenarlarına, park alanlarına ve villa bahçelerine prosedürel
- *     Akdeniz/Ege bitki örtüsü yerleştirmek (palmiye, çınar, çam, servi,
- *     çalı, budanmış çit).
- *   • Villa ön otoparklarındaki mevcut park yerlerine ve yol kenarı park
- *     ceplerine statik araç koymak.
- *   • Katı olan her propu `src/collision.js` yardımcılarıyla çarpışma
- *     listesine kaydetmek.
- *
- * Performans: tüm bitki örtüsü ve park etmiş araçlar tür başına TEK
- * `InstancedMesh` (bitkiler) veya malzeme başına TEK birleşik mesh (araçlar)
- * olarak çizilir → kare başına birkaç düzine draw call.
- */
-
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import {
@@ -34,11 +15,8 @@ import {
   overlapsExisting
 } from './collision.js'
 
-/* ═══════════════════════════════════════════════════════════════ materyaller */
-
 let FOLIAGE_MATS = null
 
-/** Bitki örtüsü materyalleri (tüm örnekler paylaşır). */
 export function foliageMaterials() {
   if (FOLIAGE_MATS) return FOLIAGE_MATS
   FOLIAGE_MATS = {
@@ -55,7 +33,6 @@ export function foliageMaterials() {
 
 let CAR_MATS = null
 
-/** Araç materyalleri — park etmiş araçlar için (tek birleşik mesh'ler). */
 export function parkedCarMaterials() {
   if (CAR_MATS) return CAR_MATS
   CAR_MATS = {
@@ -90,9 +67,6 @@ export function parkedCarMaterials() {
   return CAR_MATS
 }
 
-/* ═══════════════════════════════════════════════════════════════════ yardımcı */
-
-/** Deterministik PRNG (aynı harita her yüklemede aynı görünsün). */
 export function rng(seed) {
   let s = (seed >>> 0) || 1
   return () => {
@@ -101,7 +75,6 @@ export function rng(seed) {
   }
 }
 
-/** Nokta çokgen içinde mi? (dışbükey olmayan poligonlar için ışın testi) */
 function pointInPolygon(x, z, poly) {
   let inside = false
   for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
@@ -115,7 +88,6 @@ function pointInPolygon(x, z, poly) {
   return inside
 }
 
-/** Nokta, AABB'lerden herhangi birinin içinde (pay ile) mi? */
 function blocked(x, z, boxes, margin) {
   for (const b of boxes) {
     if (
@@ -130,7 +102,6 @@ function blocked(x, z, boxes, margin) {
   return false
 }
 
-/** Noktadan doğru parçasına en kısa mesafe (XZ düzleminde). */
 function distToSegment(px, pz, x1, z1, x2, z2) {
   const dx = x2 - x1
   const dz = z2 - z1
@@ -141,11 +112,6 @@ function distToSegment(px, pz, x1, z1, x2, z2) {
   return Math.hypot(px - (x1 + dx * t), pz - (z1 + dz * t))
 }
 
-/* ═══════════════════════════════════════════════════════════════════════════
-   BİTKİ ÖRTÜSÜ
-   ═══════════════════════════════════════════════════════════════════════════ */
-
-/** Tür tanımları: her tür TEK geometri üretir, örnekler ölçek/dönüşle çeşitlenir. */
 function buildSpeciesGeometry() {
   return {
     palm0: createPalmTree({ seed: 11, height: 9.6 }),
@@ -159,25 +125,14 @@ function buildSpeciesGeometry() {
   }
 }
 
-/**
- * Bitki örneği toplayıcı: tür+parça başına matris listesi tutar.
- */
 class FoliageCollector {
   constructor(speciesGeo, mats) {
     this.speciesGeo = speciesGeo
     this.mats = mats
-    this.bySlot = new Map() // "species|key" → { geo, mat, matrices: [] }
-    this.trees = [] // minimal harita verisi
+    this.bySlot = new Map()
+    this.trees = []
   }
 
-  /**
-   * @param {string} species
-   * @param {number} x
-   * @param {number} z
-   * @param {number} rotY
-   * @param {number} scale   düz ölçek
-   * @param {object} [opts]  { sx, sy, canopyR }
-   */
   add(species, x, z, rotY, scale, opts = {}) {
     const model = this.speciesGeo[species]
     if (!model) return
@@ -210,7 +165,6 @@ class FoliageCollector {
     })
   }
 
-  /** InstancedMesh'leri üretir. */
   build(group) {
     let drawMeshes = 0
     for (const [slotKey, slot] of this.bySlot) {
@@ -230,19 +184,6 @@ class FoliageCollector {
   }
 }
 
-/**
- * Tüm bitki örtüsünü yerleştirir.
- *
- * @param {object} o
- * @param {Array}  o.roadSegments  world.js'in kaydettiği yol parçaları
- *                                 `{ x1, z1, x2, z2, width, walkW, kind }`
- * @param {Array}  o.parks         map.parks (poligonlu)
- * @param {Array}  o.villas        stageVillas
- * @param {Array}  o.keepClear     korunacak dikdörtgenler `{minX,maxX,minZ,maxZ}`
- * @param {Array}  o.colliders     mevcut çarpışma kutuları (yerinde güncellenir)
- * @param {object} o.bounds        { xmin, xmax, zmin, zmax }
- * @param {number} [o.seed]
- */
 export function buildLandscaping({
   roadSegments = [],
   parks = [],
@@ -262,17 +203,8 @@ export function buildLandscaping({
   const rand = rng(seed)
 
   const addedColliders = []
-  const margin = 3.5 // dünya kenarı payı
+  const margin = 3.5
 
-  /**
-   * Yürünebilir/sürülebilir eksenler: `{ x1, z1, x2, z2, half }`.
-   * Ağaç/çit/çalı propları bunlara `ROAD_CLEAR` mesafesinden fazla yaklaşamaz.
-   *
-   * ÖNEMLİ: `yaya` (yaya yolu) eksenleri de dahildir. Villa arka bahçelerinin
-   * üzerinden geçen çapraz yaya yolları (baklava aksları) yüzünden bahçe
-   * çitleri/çalıları yürüyüş yolunu kapatabiliyordu. Villa ve yol koordinatları
-   * DEĞİŞTİRİLEMEZ olduğu için çözüm propları yoldan uzak tutmaktır.
-   */
   const drivableAxes = roadSegments.map((s) => ({
     x1: s.x1,
     z1: s.z1,
@@ -281,9 +213,6 @@ export function buildLandscaping({
     half: s.kind === 'yaya' ? s.width / 2 + 0.5 : s.width / 2 + (s.walkW || 0)
   }))
 
-  // Trafik halkası da ekilmez: araçların döndüğü koridor temiz kalır.
-  // Halka, mevcut kenar yollarının merkez çizgisidir; tam genişliğiyle korunur
-  // (dönüş köşelerinde araç gövdesi şeritten taşabildiği için geniş tutulur).
   if (trafficRoute && trafficRoute.route) {
     const ring = trafficRoute.route
     const ringHalf = (trafficRoute.width || 8) / 2 + 2.2
@@ -294,9 +223,8 @@ export function buildLandscaping({
     }
   }
 
-  const ROAD_CLEAR = 0.45 // gövde ile sürülebilir alan (kaldırım dahil) arası pay
+  const ROAD_CLEAR = 0.45
 
-  /** Nokta herhangi bir sürülebilir yolun (kaldırım dahil) içinde mi? */
   const onRoad = (x, z, extra = 0) => {
     for (const ax of drivableAxes) {
       if (distToSegment(x, z, ax.x1, ax.z1, ax.x2, ax.z2) < ax.half + extra) return true
@@ -304,11 +232,6 @@ export function buildLandscaping({
     return false
   }
 
-  /**
-   * Bir AABB, herhangi bir yol eksenine değiyor mu?
-   * Kutu köşeleri + kenar orta noktaları örneklenir — çit/çalı gibi geniş
-   * proplar için nokta testi yetersizdir.
-   */
   const boxOnRoad = (box, extra = 0) => {
     const cx = (box.minX + box.maxX) / 2
     const cz = (box.minZ + box.maxZ) / 2
@@ -336,14 +259,10 @@ export function buildLandscaping({
       z > bounds.zmin + margin &&
       z < bounds.zmax - margin)
 
-  /** Bir ağaç adayı yerleştirilebilir mi? */
   const canPlace = (x, z, trunkR) => {
     if (!inBounds(x, z)) return false
-    // Sürülebilir yol / kaldırım üstüne dikilmez
     if (onRoad(x, z, ROAD_CLEAR + trunkR)) return false
-    // Bina / çit / park yeri gibi korunacak alanlar
     if (blocked(x, z, keepClear, 0.8)) return false
-    // Mevcut ve eklenen çarpışma kutularıyla çakışma
     const box = makeCircleCollider(x, z, trunkR, 2, 'tree')
     if (overlapsExisting(box, colliders, 0.5)) return false
     if (overlapsExisting(box, addedColliders, 0.5)) return false
@@ -356,8 +275,6 @@ export function buildLandscaping({
     addedColliders.push(box)
   }
 
-  /* ─────────────────────────────── 1) YOL KENARI AĞAÇLARI ───────────────── */
-  // Bulvar / ana arter → palmiye; site yolları → çınar; servis yolları → çınar/çam
   const placeRoadside = (seg, spacing, speciesPick, offsetExtra) => {
     const dx = seg.x2 - seg.x1
     const dz = seg.z2 - seg.z1
@@ -367,11 +284,8 @@ export function buildLandscaping({
     const uz = dz / len
     const nx = -uz
     const nz = ux
-    // Kaldırımın hemen dışındaki yeşil şerit. Mesafe, `canPlace` içindeki yol
-    // payı kuralıyla AYNI formülden türetilir; aksi hâlde ağaçlar kendi
-    // kurulum kuralına takılıp hiç dikilmez.
     const off = seg.width / 2 + (seg.walkW || 0) + ROAD_CLEAR + 0.75 + (offsetExtra ?? 0)
-    const trim = 7.0 // kavşaklara pay
+    const trim = 7.0
     const start = trim
     const end = len - trim
     if (end - start < spacing) return
@@ -379,7 +293,6 @@ export function buildLandscaping({
     let n = 0
     for (let d = start; d <= end; d += spacing, n++) {
       for (const sign of [1, -1]) {
-        // Şerit kenarının iki yanına sıralı dikim
         const x = seg.x1 + ux * d + nx * off * sign
         const z = seg.z1 + uz * d + nz * off * sign
         const species = speciesPick(n, sign, seg)
@@ -396,9 +309,8 @@ export function buildLandscaping({
   }
 
   for (const seg of roadSegments) {
-    if (seg.kind === 'yaya') continue // yaya yollarına ağaç dikilmez (yürüyüş aksı)
+    if (seg.kind === 'yaya') continue
     if (seg.kind === 'bulvar' || seg.kind === 'boundary') {
-      // Ana arterlerde palmiye sıraları
       placeRoadside(seg, 15, (n) => (n % 2 === 0 ? 'palm0' : 'palm1'), 0.9)
     } else if (seg.kind === 'connector') {
       placeRoadside(seg, 19, () => 'pine0', 0.5)
@@ -407,10 +319,56 @@ export function buildLandscaping({
     }
   }
 
-  /* ───────────────────────────────────── 2) PARK AĞAÇLARI ────────────────── */
+  const placePathside = (seg, spacing) => {
+    const dx = seg.x2 - seg.x1
+    const dz = seg.z2 - seg.z1
+    const len = Math.hypot(dx, dz)
+    if (len < 10) return
+    const ux = dx / len
+    const uz = dz / len
+    const nx = -uz
+    const nz = ux
+    const off = seg.width / 2 + 0.5 + ROAD_CLEAR + 0.8
+    const trim = 3.5
+    const start = trim
+    const end = len - trim
+    if (end - start < spacing) return
+
+    let n = 0
+    for (let d = start; d <= end; d += spacing, n++) {
+      for (const sign of [1, -1]) {
+        const x = seg.x1 + ux * d + nx * off * sign
+        const z = seg.z1 + uz * d + nz * off * sign
+        const species =
+          n % 4 === 0 ? 'plane0' : n % 4 === 1 ? 'cypress0' : n % 4 === 2 ? 'plane1' : 'pine0'
+        const trunkR = species === 'cypress0' ? 0.3 : 0.45
+        if (canPlace(x, z, trunkR)) {
+          const rot = rand() * Math.PI * 2
+          const sc = 0.82 + rand() * 0.34
+          fc.add(species, x, z, rot, sc, { canopyR: 2.2 * sc })
+          registerTrunk(x, z, trunkR, 9 * sc)
+        }
+
+        const sd = d + spacing * 0.5
+        if (sd >= start && sd <= end) {
+          const sx = seg.x1 + ux * sd + nx * (off - 0.55) * sign
+          const sz = seg.z1 + uz * sd + nz * (off - 0.55) * sign
+          const r = 0.62 + rand() * 0.3
+          if (canPlace(sx, sz, 0.28)) {
+            fc.add('shrub0', sx, sz, rand() * 6.28, r * 0.9, { canopyR: 0.9 })
+          }
+        }
+      }
+    }
+  }
+
+  for (const seg of roadSegments) {
+    if (seg.kind !== 'yaya') continue
+    placePathside(seg, 6.5)
+  }
+
   const parkTrees = (poly, areaSeed) => {
     if (!poly || poly.length < 3) return
-    // Poligon sınırları
     let minX = Infinity
     let maxX = -Infinity
     let minZ = Infinity
@@ -446,8 +404,7 @@ export function buildLandscaping({
 
   parks.forEach((p, i) => parkTrees(p.polygon, 1000 + i * 37))
 
-  /* ─────────────────────── 3) VİLLA BAHÇELERİ: ÇALI + ÇİT ────────────────── */
-  const P = { front: 5.4, back: 4.8 } // VillaModel PARCEL_STYLE ile aynı
+  const P = { front: 5.4, back: 4.8 }
   const villasSeeded = rng(seed ^ 0x5bc4)
 
   for (const v of villas) {
@@ -456,11 +413,8 @@ export function buildLandscaping({
     const rot = v.rot || 0
     const cos = Math.cos(rot)
     const sin = Math.sin(rot)
-
-    /** Villa yerel (lx,lz) → dünya (x,z) */
     const toWorld = (lx, lz) => [v.x + lx * cos + lz * sin, v.z - lx * sin + lz * cos]
 
-    /* --- arka bahçe arka kenarı boyunca alçak çit (bahçe kapısı hariç) --- */
     const backZ = -(halfD + P.back) + 0.62
     const gate = 1.4
     const segW = (v.w - gate) / 2 - 0.5
@@ -469,9 +423,7 @@ export function buildLandscaping({
         const lx = sign * (gate / 2 + segW / 2 + 0.25)
         const [wx, wz] = toWorld(lx, backZ)
         const box = makeBoxCollider(wx, wz, segW, 0.9, 0.95, 'hedge')
-        // Çit, villa ve komşu parsellerin kutularıyla çakışmasın
         if (overlapsExisting(box, colliders, 0.05)) continue
-        // Villa arka bahçesinden geçen yaya yollarını KAPATMASIN
         if (boxOnRoad(box, 0.25)) continue
         fc.add('hedge0', wx, wz, rot, 1, {
           sx: segW,
@@ -484,7 +436,6 @@ export function buildLandscaping({
       }
     }
 
-    /* --- arka bahçe köşelerinde süs çalıları --- */
     for (const sign of [-1, 1]) {
       if (villasSeeded() > 0.62) continue
       const lx = sign * (halfW - 1.15)
@@ -498,15 +449,12 @@ export function buildLandscaping({
       addedColliders.push(box)
     }
 
-    /* --- ön bahçe / otopark kenarında bodur servi (bahçe aksanı) --- */
     if (villasSeeded() > 0.55) {
       const lx = -(halfW - 0.85)
       const lz = halfD + P.front * 0.72
       const [wx, wz] = toWorld(lx, lz)
       const box = makeCircleCollider(wx, wz, 0.42, 6, 'tree')
-      if (boxOnRoad(box, 0.25) || overlapsExisting(box, colliders, 0.1)) {
-        // servis ağacını atla
-      } else {
+      if (!(boxOnRoad(box, 0.25) || overlapsExisting(box, colliders, 0.1))) {
         fc.add('cypress0', wx, wz, villasSeeded() * 6.28, 0.72 + villasSeeded() * 0.2, {
           canopyR: 1.1
         })
@@ -530,23 +478,16 @@ export function buildLandscaping({
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════
-   PARK ETMİŞ ARAÇLAR
+   PARK ETMİŞ ARAÇLAR (DİK / YAN YANA BLOK OTOPARKLARI + VİLLA/YOL CEPLERİ)
    ═══════════════════════════════════════════════════════════════════════════ */
 
-/**
- * Villa ön otoparklarına ve yol kenarı park ceplerine statik araç yerleştirir.
- *
- * Statik oldukları için her araç parçası (boya, cam, lastik…) tüm araçlar için
- * TEK birleşik geometriye dökülür: 3 farklı stil × stil başına 1 çizim grubu
- * yerine malzeme başına 1 mesh → 8 draw call.
- *
- * @param {object} o
- * @param {Array}  o.villas
- * @param {Array}  [o.parkingBays] `{ x, z, rot }` hazır park cepleri
- * @param {Array}  o.colliders
- * @param {number} [o.seed]
- */
-export function buildParkedCars({ villas = [], parkingBays = [], colliders = [], seed = 404 } = {}) {
+export function buildParkedCars({
+  villas = [],
+  parkingBays = [],
+  roadSegments = [],
+  colliders = [],
+  seed = 404
+} = {}) {
   const group = new THREE.Group()
   group.name = 'parked-cars'
   const rand = rng(seed)
@@ -555,23 +496,35 @@ export function buildParkedCars({ villas = [], parkingBays = [], colliders = [],
   const models = new Map()
   for (const st of styles) models.set(st, createCarModel({ style: st, seed: st.length * 7 + 3 }))
 
-  /** key → { geos: [], } */
   const buckets = new Map()
   const placed = []
   const addedColliders = []
 
   const color = new THREE.Color()
 
-  /**
-   * @param {string} style
-   * @param {number} x
-   * @param {number} z
-   * @param {number} rotY    araç yönü (+Z = ön)
-   * @param {number} hex
-   */
-  const placeCar = (style, x, z, rotY, hex) => {
+  const onDrivewayCenter = (x, z) => {
+    for (const s of roadSegments) {
+      if (s.kind === 'yaya') continue
+      const halfLane = (s.width || 7.5) * 0.22
+      if (distToSegment(x, z, s.x1, s.z1, s.x2, s.z2) < halfLane) return true
+    }
+    return false
+  }
+
+  const placeCar = (style, x, z, rotY, hex, checkOverlap = true) => {
     const model = models.get(style)
-    if (!model) return
+    if (!model) return false
+
+    const cos = Math.abs(Math.cos(rotY))
+    const sin = Math.abs(Math.sin(rotY))
+    const cw = model.size.width * cos + model.size.length * sin
+    const cd = model.size.width * sin + model.size.length * cos
+    const box = makeBoxCollider(x, z, cw, cd, model.size.height, 'car')
+
+    if (checkOverlap && (overlapsExisting(box, colliders, 0.02) || overlapsExisting(box, addedColliders, 0.03))) {
+      return false
+    }
+
     const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), rotY)
     const m = new THREE.Matrix4().compose(
       new THREE.Vector3(x, 0, z),
@@ -585,7 +538,6 @@ export function buildParkedCars({ villas = [], parkingBays = [], colliders = [],
       const g = part.geo.clone()
       g.applyMatrix4(m)
 
-      // Birleştirme için ortak öznitelik seti
       if (!g.attributes.uv) {
         const n = g.attributes.position.count
         g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(n * 2), 2))
@@ -595,7 +547,6 @@ export function buildParkedCars({ villas = [], parkingBays = [], colliders = [],
       }
 
       if (part.key === 'paint') {
-        // Boya rengi köşe rengi olarak gömülür → tek mesh'te çok renk
         const n = g.attributes.position.count
         const arr = new Float32Array(n * 3)
         for (let i = 0; i < n; i++) {
@@ -614,51 +565,41 @@ export function buildParkedCars({ villas = [], parkingBays = [], colliders = [],
       arr.push(g)
     }
 
-    // Çarpışma: araç gövdesi boyunca AABB (dönüşe göre boyut değişir)
-    const isQuarter = Math.abs(Math.sin(rotY)) > 0.5
-    const cw = isQuarter ? model.size.length : model.size.width
-    const cd = isQuarter ? model.size.width : model.size.length
-    const box = makeBoxCollider(x, z, cw, cd, model.size.height, 'car')
     colliders.push(box)
     addedColliders.push(box)
-
     placed.push({ x, z, style, rot: rotY })
+    return true
   }
-
-  const paints = [CAR_COLORS]
 
   /* ---- 1) villa ön otoparkları ---- */
   const P = { front: 5.4 }
   for (const v of villas) {
-    // Her villaya araç değil — gerçekçi doluluk
     if (rand() > 0.42) continue
     const rot = v.rot || 0
     const cos = Math.cos(rot)
     const sin = Math.sin(rot)
     const toWorld = (lx, lz) => [v.x + lx * cos + lz * sin, v.z - lx * sin + lz * cos]
 
-    // Otoparkın sağ tarafı (bahçe kapısı hizası), yürüyüş şerhini boş bırakır
     const lx = v.w / 2 - 1.55
     const lz = v.d / 2 + P.front / 2 + 0.1
     const [wx, wz] = toWorld(lx, lz)
 
     const style = styles[Math.floor(rand() * styles.length)]
-    const colorSet = paints[0]
-    const hex = colorSet[Math.floor(rand() * colorSet.length)].hex
-
+    const hex = CAR_COLORS[Math.floor(rand() * CAR_COLORS.length)].hex
     const carRot = rot + (rand() > 0.45 ? Math.PI : 0)
-    placeCar(style, wx, wz, carRot, hex)
+    placeCar(style, wx, wz, carRot, hex, true)
   }
 
-  /* ---- 2) hazır park cepleri (yol kenarı paralel park) ---- */
+  /* ---- 2) park cepleri (blok yanlarında binaya dik + yol cepleri) ---- */
   for (const bay of parkingBays) {
-    if (rand() > 0.62) continue
+    if (onDrivewayCenter(bay.x, bay.z)) continue
+    const chance = bay.perpendicular ? 0.72 : 0.55
+    if (rand() > chance) continue
     const style = styles[Math.floor(rand() * styles.length)]
-    const hex = paints[0][Math.floor(rand() * paints[0].length)].hex
-    placeCar(style, bay.x, bay.z, bay.rot || 0, hex)
+    const hex = CAR_COLORS[Math.floor(rand() * CAR_COLORS.length)].hex
+    placeCar(style, bay.x, bay.z, bay.rot || 0, hex, true)
   }
 
-  /* ---- malzeme başına tek birleşik mesh ---- */
   const mats = parkedCarMaterials()
   let drawMeshes = 0
   for (const [key, geos] of buckets) {

@@ -12,6 +12,7 @@ import { ShoulderCamera } from './camera.js'
 import { Minimap } from './minimap.js'
 import { buildWorld, setMaxAnisotropy } from './world.js'
 import { createTraffic } from './traffic.js'
+import { createDayNightCycle } from './dayNight.js'
 
 const MAP_URL = './data/mavisehir_map_streets.json'
 
@@ -26,6 +27,7 @@ const fpsEl = document.getElementById('fps')
 const speedEl = document.getElementById('speed')
 const coordsEl = document.getElementById('coords')
 const districtEl = document.getElementById('district')
+const clockEl = document.getElementById('clock')
 
 /* --------------------------------------------------------------- renderer */
 const renderer = new THREE.WebGLRenderer({
@@ -54,6 +56,7 @@ let world = null
 let collider = null
 let player = null
 let traffic = null
+let dayNight = null
 const shoulderCam = new ShoulderCamera(camera)
 const input = new Input(canvas)
 let minimap = null
@@ -64,7 +67,7 @@ let lastTime = performance.now()
 const feel = { speed01: 0, sprintFactor: 0, gaitPhase: 0, onGround: true }
 
 /** HUD durum sınıflarını yalnızca değiştiğinde yaz (DOM churn yok). */
-const hudState = { sprinting: null, airborne: null }
+const hudState = { sprinting: null, airborne: null, phase: null }
 function syncHudState() {
   const sprinting = (feel.sprintFactor ?? 0) > 0.35
   const airborne = !player.onGround
@@ -76,11 +79,36 @@ function syncHudState() {
     hudState.airborne = airborne
     hud.classList.toggle('airborne', airborne)
   }
+  // Gün evresi: gece / şafak / gündüz / alacakaranlık
+  if (dayNight) {
+    const phase = dayNight.getState().phase
+    if (phase !== hudState.phase) {
+      hudState.phase = phase
+      hud.classList.remove('is-night', 'is-dawn', 'is-day', 'is-dusk')
+      hud.classList.add('is-' + phase)
+    }
+  }
+}
+
+/** Saat göstergesini güncelle (yalnızca dakika değişince). */
+let lastClockText = ''
+function syncClock() {
+  if (!dayNight) return
+  const h = dayNight.getHour()
+  const hh = Math.floor(h) % 24
+  const mm = Math.floor((h - Math.floor(h)) * 60)
+  const text =
+    String(hh).padStart(2, '0') + ':' + String(mm).padStart(2, '0')
+  if (text !== lastClockText) {
+    lastClockText = text
+    clockEl.textContent = text
+  }
 }
 
 /* ----------------------------------------------- kuşbakışı (M tuşu) durumu */
 let overviewMode = false
 const overviewPos = { x: 270, y: 310, z: -120 }
+let timeToastTimer = 0
 
 window.addEventListener('keydown', (e) => {
   if (e.code === 'KeyM' && world && player) {
@@ -94,6 +122,21 @@ window.addEventListener('keydown', (e) => {
     } else {
       districtEl.textContent = 'MAVİŞEHİR · PAMUKKALE'
     }
+  }
+
+  /* T: saati iki saat ileri al (gündüz ↔ gece arasında hızlı geçiş) */
+  if (e.code === 'KeyT' && dayNight) {
+    dayNight.setHour(dayNight.getHour() + 2)
+    const st = dayNight.getState()
+    const hh = String(Math.floor(st.hour) % 24).padStart(2, '0')
+    const mm = String(Math.floor((st.hour % 1) * 60)).padStart(2, '0')
+    districtEl.textContent = `MAVİŞEHİR · ${hh}:${mm}`
+    clearTimeout(timeToastTimer)
+    timeToastTimer = setTimeout(() => {
+      districtEl.textContent = overviewMode
+        ? 'MAVİŞEHİR · KUŞBAKIŞI HARİTA (M: Çıkış)'
+        : 'MAVİŞEHİR · PAMUKKALE'
+    }, 1400)
   }
 })
 
@@ -188,12 +231,29 @@ function boot() {
             scene.add(traffic.group)
             console.info(
               `[Trafik] ${traffic.stats.cars} araç · ` +
-                `halka ${traffic.stats.routeLength} m · ` +
-                `${traffic.stats.drawMeshes} çizim meshi`
+              `halka ${traffic.stats.routeLength} m · ` +
+              `${traffic.stats.drawMeshes} çizim meshi`
             )
           }
 
           minimap = new Minimap(document.getElementById('minimap'), world, map)
+
+          /* --- gün/gece döngüsü: gökyüzü + ışıklar + sis --- */
+          dayNight = createDayNightCycle({
+            sky: world.sky,
+            backdrop: world.backdrop,
+            sun: world.lights.sun,
+            hemi: world.lights.hemi,
+            fill: world.lights.fill,
+            fog: world.fog,
+            renderer,
+            bounds: world.bounds,
+            windowMaterials: world.windowMaterials,
+            startHour: 16.5,
+            dayLengthSeconds: 480
+          })
+          scene.add(dayNight.stars)
+          dayNight.update(0)
 
           shoulderCam.yaw = 0
           shoulderCam.pitch = -0.05
@@ -210,6 +270,7 @@ function boot() {
           diag._renderer = renderer
           diag._camera = camera
           diag._traffic = traffic
+          diag._dayNight = dayNight
           diag.trees = world.counts?.trees ?? 0
           diag.parkedCars = world.counts?.parkedCars ?? 0
           diag.trafficCars = traffic ? traffic.stats.cars : 0
@@ -241,8 +302,8 @@ function boot() {
           loaderStatus.textContent = 'Hazır'
           console.info(
             `[Mavişehir 3D] ${world.counts.buildings} bina, ` +
-              `${world.counts.roads} yol, ${world.counts.parks} park · ` +
-              `istatistik: ${JSON.stringify(stats.buildings_by_kind || {})}`
+            `${world.counts.roads} yol, ${world.counts.parks} park · ` +
+            `istatistik: ${JSON.stringify(stats.buildings_by_kind || {})}`
           )
 
           setTimeout(() => {
@@ -420,6 +481,14 @@ function animate(now) {
   }
 
   if (world.sky) world.sky.position.copy(camera.position)
+  if (dayNight) {
+    dayNight.update(dt)
+    // Gökyüzü kubbesi gizlenirse arka plan sisiyle uyumlu kalsın
+    if (scene.background && scene.background.isColor) {
+      scene.background.copy(scene.fog.color)
+    }
+    syncClock()
+  }
   syncHudState()
 
   /* --- mini-map --- */

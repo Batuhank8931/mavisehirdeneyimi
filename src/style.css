@@ -350,6 +350,26 @@ body {
   text-shadow: 0 0 10px rgba(255, 179, 71, 0.5);
 }
 
+/* ---------------------------------------------------------------- saat */
+/* Gün/gece döngüsünün saat göstergesi; gece saatlerinde soluk mavi. */
+#clock {
+  color: #dfe8f2;
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+}
+
+#hud.is-night #clock {
+  color: #9fb6d4;
+  text-shadow: 0 0 9px rgba(140, 175, 230, 0.55);
+}
+
+#hud.is-dusk #clock,
+#hud.is-dawn #clock {
+  color: var(--accent);
+  text-shadow: 0 0 9px rgba(255, 179, 71, 0.45);
+}
+
 /* -------------------------------------------------------------- district */
 #district {
   position: absolute;

@@ -3,7 +3,7 @@
  *
  * Statik katman (zemin, parklar, ağaçlar, yollar, binalar) bir kez offscreen
  * canvas'a çizilir; her karede sadece kırpma, ızgara, koni ve oyuncu oku
- * çizilir. Harita kuzey-yukarı sabittir, oyuncu oku döner.
+ * çizilir. Harita Kuzey (N) aşağıda olacak şekilde sabitlenir, oyuncu oku döner.
  *
  * Performans notu: draw() içinde yol/park yolu (path) kurulmaz, büyük dizi
  * ayrılmaz; gradyanlar tembel olarak bir kez oluşturulup önbelleğe alınır.
@@ -97,7 +97,6 @@ export class Minimap {
   _toStatic(x, z) {
     const w = (this.bx1 - this.bx0) * this.pxPerM
     const h = (this.bz1 - this.bz0) * this.pxPerM
-    // merkez ofseti: katman tam haritayı kapsar
     const ox = (this.size - w) / 2
     const oz = (this.size - h) / 2
     return [ox + (x - this.bx0) * this.pxPerM, oz + (z - this.bz0) * this.pxPerM]
@@ -157,7 +156,6 @@ export class Minimap {
       g.lineWidth = 1
       g.stroke()
 
-      // çokgen içine dağınık küçük koyu noktalar (çalı / ağaç dokusu)
       let minX = Infinity
       let maxX = -Infinity
       let minZ = Infinity
@@ -194,9 +192,7 @@ export class Minimap {
       parkIndex++
     }
 
-    /* --- 2b) world.parkZones dikdörtgenleri (poligonsuz park alanları) ---
-       map.parks içinde yer almayan üretilmiş yeşil alanlar (ör. Orta Parkın
-       çim sahası) HER ZAMAN çizilir; böylece mini-haritada yeşil görünür. */
+    /* --- 2b) world.parkZones dikdörtgenleri --- */
     if (Array.isArray(this.world.parkZones)) {
       g.fillStyle = Colors.park
       g.strokeStyle = Colors.parkEdge
@@ -213,10 +209,9 @@ export class Minimap {
       }
     }
 
-    /* --- 3) yollar: geniş → orta → ince, net ağ görünümü --- */
+    /* --- 3) yollar --- */
     const roads = (this.map && this.map.roads) || []
 
-    // sınıfa göre grupla — önce bulvar, sonra site, en son yaya
     const layers = [
       {
         cls: 'bulvar',
@@ -254,7 +249,6 @@ export class Minimap {
         return cls === layer.cls
       })
 
-      // kılıf (casing): koyu alt çizgi → yollar birbirine yapışmaz
       if (layer.casing) {
         g.strokeStyle = layer.casing
         for (const r of list) {
@@ -273,7 +267,6 @@ export class Minimap {
         }
       }
 
-      // gövde
       g.strokeStyle = layer.core
       for (const r of list) {
         const line = r.centerline
@@ -290,7 +283,6 @@ export class Minimap {
         g.stroke()
       }
 
-      // bulvar: kesikli orta şerit
       if (layer.cls === 'bulvar') {
         g.strokeStyle = Colors.bulvarDash
         g.setLineDash([5, 6])
@@ -311,7 +303,7 @@ export class Minimap {
       }
     }
 
-    /* --- 3b) dünyadaki gerçek ağaçlar (varsa) --- */
+    /* --- 3b) dünyadaki gerçek ağaçlar --- */
     if (Array.isArray(this.world.trees) && this.world.trees.length > 0) {
       g.fillStyle = Colors.tree
       for (const t of this.world.trees) {
@@ -325,7 +317,7 @@ export class Minimap {
       }
     }
 
-    /* --- 4) binalar (en üstte, soluk ve yarı saydam) --- */
+    /* --- 4) binalar --- */
     const buildings = (this.map && this.map.buildings) || []
     for (const b of buildings) {
       const fp = b && b.footprint
@@ -339,16 +331,16 @@ export class Minimap {
   }
 
   /**
-   * @param {number} px  oyuncu x
-   * @param {number} pz  oyuncu z
-   * @param {number} yaw kamera yaw (radyan)
+   * @param {number} px    oyuncu x
+   * @param {number} pz    oyuncu z
+   * @param {number} yaw   kamera yaw (radyan)
    * @param {number} speed m/s (halka üzerindeki küçük hız yayı için)
    */
   draw(px, pz, yaw, speed) {
     const ctx = this.ctx
     const S = this.size
     const R = this.r
-    const zoomPxPerM = R / this.viewRadius // piksel/metre (ekranda)
+    const zoomPxPerM = R / this.viewRadius
 
     const spd = Number.isFinite(speed) ? speed : 0
     const yawA = Number.isFinite(yaw) ? yaw : 0
@@ -364,19 +356,18 @@ export class Minimap {
     ctx.fillStyle = Colors.bg
     ctx.fillRect(0, 0, S, S)
 
-    // statik katmanı oyuncu merkezde olacak şekilde çiz
+    // statik katmanı oyuncu merkezde ve Kuzey (N) aşağıda olacak şekilde çiz
     const scale = zoomPxPerM / this.pxPerM
     ctx.save()
     ctx.translate(R, R)
-    ctx.scale(scale, scale)
-    // oyuncunun statik katmandaki konumu
+    ctx.scale(-scale, -scale)
     const spx = this.staticOx + (px - this.bx0) * this.pxPerM
     const spz = this.staticOz + (pz - this.bz0) * this.pxPerM
     ctx.drawImage(this.staticCanvas, -spx, -spz)
     ctx.restore()
 
     // --- overlay ---
-    // 25 m ızgara: hareket okunabilirliği için çok düşük kontrast
+    // 25 m ızgara (ters çevrilmiş harita ekseniyle uyumlu)
     const step = 25 * zoomPxPerM
     if (step > 5) {
       const n = Math.min(24, Math.ceil(R / step) + 1)
@@ -384,8 +375,8 @@ export class Minimap {
       ctx.lineWidth = 1
       ctx.beginPath()
       for (let k = -n; k <= n; k++) {
-        const gx = R + (k * 25 - px) * zoomPxPerM
-        const gz = R + (k * 25 - pz) * zoomPxPerM
+        const gx = R - (k * 25 - px) * zoomPxPerM
+        const gz = R - (k * 25 - pz) * zoomPxPerM
         ctx.moveTo(gx, 0)
         ctx.lineTo(gx, S)
         ctx.moveTo(0, gz)
@@ -394,7 +385,7 @@ export class Minimap {
       ctx.stroke()
     }
 
-    // görüş konisi (gradyan bir kez üretilir)
+    // görüş konisi (harita 180° çevrildiği için +Math.PI offset)
     if (!this._coneGrad) {
       const cg = ctx.createRadialGradient(0, 0, 8, 0, 0, R)
       cg.addColorStop(0, 'rgba(255,179,71,0.22)')
@@ -403,7 +394,7 @@ export class Minimap {
     }
     ctx.save()
     ctx.translate(R, R)
-    ctx.rotate(-yawA)
+    ctx.rotate(-yawA + Math.PI)
     ctx.fillStyle = this._coneGrad
     ctx.beginPath()
     ctx.moveTo(0, 0)
@@ -412,8 +403,7 @@ export class Minimap {
     ctx.fill()
     ctx.restore()
 
-    // hız yayı: halkaya yakın, çok soluk amber — merkez temiz kalır.
-    // Dururken alfa 0 olur ama çizim yine yapılır: kare başına çağrı sabit kalsın.
+    // hız yayı
     const spdNorm = clamp(spd / 12, 0, 1)
     ctx.save()
     ctx.strokeStyle = Colors.accent
@@ -428,7 +418,7 @@ export class Minimap {
     // oyuncu oku
     ctx.save()
     ctx.translate(R, R)
-    ctx.rotate(-yawA)
+    ctx.rotate(-yawA + Math.PI)
     ctx.fillStyle = Colors.player
     ctx.strokeStyle = 'rgba(0,0,0,0.65)'
     ctx.lineWidth = 2.2
@@ -442,22 +432,22 @@ export class Minimap {
     ctx.fill()
     ctx.restore()
 
-    // kardinal çentikler (N/E/S/W) — halkanın iç yüzünde, ince
+    // kardinal çentikler: N altta (uzun), S üstte, ters çevrilmiş W/E
     ctx.save()
     ctx.strokeStyle = 'rgba(255,255,255,0.34)'
     ctx.lineWidth = 1.5
     ctx.lineCap = 'round'
     ctx.beginPath()
-    // N (uzun)
+    // S (üst)
     ctx.moveTo(R, 3)
-    ctx.lineTo(R, 9)
-    // S
+    ctx.lineTo(R, 8)
+    // N (alt — uzun)
     ctx.moveTo(R, S - 3)
-    ctx.lineTo(R, S - 8)
-    // W
+    ctx.lineTo(R, S - 9)
+    // E (sol, harita 180° döndüğü için)
     ctx.moveTo(3, R)
     ctx.lineTo(8, R)
-    // E
+    // W (sağ, harita 180° döndüğü için)
     ctx.moveTo(S - 3, R)
     ctx.lineTo(S - 8, R)
     ctx.stroke()
@@ -475,7 +465,7 @@ export class Minimap {
 
     ctx.restore()
 
-    // ölçek çubuğu (50 m) — mevcut zoom'a göre doğru uzunlukta
+    // ölçek çubuğu (50 m)
     const barM = 50
     const barPx = barM * zoomPxPerM
     const bx = R - barPx / 2

@@ -60,6 +60,8 @@ export class ShoulderCamera {
     this.bobAmount = 1
     this.sprintFovBoost = 5 // koşarken ek FOV (derece)
     this._bobFade = 0 // 0..1 — bob'un yumuşak açılıp kapanması
+    this._bobY = 0 // filtrelenmiş dikey bob ofseti (m)
+    this._sway = 0 // filtrelenmiş yatay salınım ofseti (m)
     this._roll = 0 // uygulanan son roll (radyan)
 
     // geçiciler
@@ -171,7 +173,8 @@ export class ShoulderCamera {
     }
 
     /* ---- HEAD-BOB: yürüyüş fazına kilitli, durunca/havada sıfır ---- */
-    // fade: hız var VE yerde → 1; aksi halde 0 (kare hızından bağımsız sönüm)
+    // fade: hız var VE yerde → 1; aksi halde 0. Tek yönlü (monoton) yaklaşma:
+    // üstel sönüm aşamaz/salınmaz, bu yüzden clamp01 ile kilitlenir.
     const bobBand = clamp01((speed01 - 0.06) / 0.5) // çok yavaş hızda henüz yok
     const bobTarget = grounded ? bobBand : 0
     this._bobFade += (bobTarget - this._bobFade) * ShoulderCamera._k(9, dt)
@@ -181,20 +184,39 @@ export class ShoulderCamera {
     const bobScale = Number.isFinite(this.bobAmount) ? clamp01(this.bobAmount) : 1
     const bobAmt = this._bobFade * bobScale
     const p = gait
-    // dikey: her adımda bir kez (faz 2π'de iki adım) → sin(2p)
-    const bobY = Math.sin(p * 2) * (0.016 + 0.022 * sprint01) * bobAmt
-    // yatay: adım başına bir kez salınım (kameranın sağ ekseni boyunca)
-    const sway = Math.sin(p) * (0.008 + 0.008 * sprint01) * bobAmt
-    // roll: küçük bir derece fraksiyonu (~0.3°–0.9°)
-    const rollTarget = -Math.sin(p) * (0.006 + 0.010 * sprint01) * bobAmt
+    // Amplitüdler eski değerlerin ~%38'i (kullanıcı: "sallanma çok şiddetli").
+    // dikey: adım başına bir kez → TEK temiz sin(2p) eğrisi; abs() yok, bu yüzden
+    // sıfır geçişlerinde sivri uç (cusp) oluşmaz → titreşim hissi yok.
+    const bobYraw = Math.sin(p * 2) * (0.0062 + 0.0088 * sprint01) * bobAmt
+    // yatay: adım başına bir salınım (kameranın sağ ekseni boyunca)
+    const swayRaw = Math.sin(p) * (0.0032 + 0.0024 * sprint01) * bobAmt
+    // roll: çok küçük (~0.14°–0.24°) — zar zor fark edilir
+    const rollTarget = -Math.sin(p) * (0.0026 + 0.0017 * sprint01) * bobAmt
+
+    // Ek yumuşatma: nihai ofsetler de düşük geçiren filtreden geçer. Düzensiz kare
+    // süreleri (kare atlaması) görünür bir sarsıntıya dönüşemez.
+    // İlk karede sıfırdan başlar → açılışta zıplama yok.
+    const kBob = ShoulderCamera._k(20, dt)
+    if (firstUpdate) {
+      this._bobY = 0
+      this._sway = 0
+      this._roll = 0
+    } else {
+      this._bobY += (bobYraw - this._bobY) * kBob
+      this._sway += (swayRaw - this._sway) * kBob
+    }
     this._roll += (rollTarget - this._roll) * ShoulderCamera._k(14, dt)
+    // güvenlik: dt/veri ne olursa olsun NaN sızmasın
+    if (!Number.isFinite(this._bobY)) this._bobY = 0
+    if (!Number.isFinite(this._sway)) this._sway = 0
+    if (!Number.isFinite(this._roll)) this._roll = 0
 
     /* ---- uygula ---- */
     const camPos = this._camPos.copy(this.pos)
     // sağ eksen: yaw'a dik, yatay
-    camPos.x += cy * sway
-    camPos.z += -sy * sway
-    camPos.y += bobY
+    camPos.x += cy * this._sway
+    camPos.z += -sy * this._sway
+    camPos.y += this._bobY
     // bob kamerayı zeminin altına itmesin (mevcut 0.35 tabanı korunur)
     if (camPos.y < 0.35) camPos.y = 0.35
     this.camera.position.copy(camPos)

@@ -59,7 +59,6 @@ class GeoBuilder {
 
   _vert(v) {
     this.pos.push(v[0], v[1], v[2])
-    // Basit gezegen (planar) UV: metre cinsinden, doku tekrarına uygun
     this.uv.push((v[0] + v[2]) * 0.4, v[1] * 0.4)
   }
 
@@ -196,7 +195,6 @@ function makeResult(parts, { targetHeight = null, colliderRadius = 0, colliderSi
 
 /**
  * Parçaları zemine oturtur: en alt nokta `y = 0`'ın altındaysa yukarı kaydırır.
- * (Topakların tümsek deformasyonu tabanı hafifçe aşağı taşıyabilir.)
  * @param {{geo:THREE.BufferGeometry}[]} parts
  */
 function seatOnGround(parts) {
@@ -215,7 +213,7 @@ function seatOnGround(parts) {
 /* ------------------------------------------------------- ortak geometri parçaları */
 
 /**
- * Nokta zinciri boyunca konik boru (gövde, dal, lifli taç yuvası).
+ * Nokta zinciri boyunca konik boru (ince gövde, dal, taç yuvası).
  * @param {GeoBuilder} b
  * @param {number[][]} pts merkez noktaları [x,y,z]
  * @param {number[]} radii her halka yarıçapı
@@ -256,29 +254,29 @@ function addTube(b, pts, radii, sides, capTop = false) {
 }
 
 /**
- * Düzensiz (kenar başına yarıçapı oynatılmış) koni — çam katları için.
+ * Dar ve düzensiz koni — ince çam katları için.
  * @param {GeoBuilder} b
  * @param {number} cx @param {number} y0 @param {number} cz
  * @param {number} R taban yarıçapı @param {number} hgt yükseklik
  * @param {number} sides @param {{sym:(a:number)=>number}} rng @param {number} lump
  */
-function addIrregularCone(b, cx, y0, cz, R, hgt, sides, rng, lump = 0.15) {
+function addIrregularCone(b, cx, y0, cz, R, hgt, sides, rng, lump = 0.12) {
   const base = []
   const shoulder = []
   const upper = []
   for (let j = 0; j < sides; j++) {
     const a = (j / sides) * Math.PI * 2
     const r = R * (1 + rng.sym(lump))
-    base.push([cx + Math.cos(a) * r, y0 + rng.sym(hgt * 0.05), cz + Math.sin(a) * r])
+    base.push([cx + Math.cos(a) * r, y0 + rng.sym(hgt * 0.04), cz + Math.sin(a) * r])
     shoulder.push([
-      cx + Math.cos(a) * r * 0.78,
-      y0 + hgt * (0.34 + rng.sym(0.05)),
-      cz + Math.sin(a) * r * 0.78
+      cx + Math.cos(a) * r * 0.72,
+      y0 + hgt * (0.36 + rng.sym(0.04)),
+      cz + Math.sin(a) * r * 0.72
     ])
     upper.push([
-      cx + Math.cos(a) * r * 0.42,
-      y0 + hgt * (0.72 + rng.sym(0.05)),
-      cz + Math.sin(a) * r * 0.42
+      cx + Math.cos(a) * r * 0.36,
+      y0 + hgt * (0.74 + rng.sym(0.04)),
+      cz + Math.sin(a) * r * 0.36
     ])
   }
   const apex = [cx, y0 + hgt, cz]
@@ -289,24 +287,24 @@ function addIrregularCone(b, cx, y0, cz, R, hgt, sides, rng, lump = 0.15) {
       b.quadOut(lo[j], lo[j2], hi[j2], hi[j], [cx, oy, cz])
     }
   }
-  band(base, shoulder, y0, y0 + hgt * 0.34)
-  band(shoulder, upper, y0 + hgt * 0.34, y0 + hgt * 0.72)
+  band(base, shoulder, y0, y0 + hgt * 0.36)
+  band(shoulder, upper, y0 + hgt * 0.36, y0 + hgt * 0.74)
   for (let j = 0; j < sides; j++) {
     const j2 = (j + 1) % sides
-    b.triOut(upper[j], upper[j2], apex, [cx, y0 + hgt * 0.85, cz])
+    b.triOut(upper[j], upper[j2], apex, [cx, y0 + hgt * 0.86, cz])
   }
 }
 
 /**
  * Düşük poligonlu, hafif tümsekli yaprak topağı (ikosahedron).
- * Deformasyon konumun fonksiyonudur → paylaşılan köşelerde çatlak oluşmaz.
  * @param {GeoBuilder} b
  * @param {number} cx @param {number} cy @param {number} cz
  * @param {number} rx @param {number} ry @param {number} rz
- * @param {number} detail 0 → 20, 1 → 80 üçgen
- * @param {number} phase desen fazı (tümsek farkı)
+ * @param {number} detail
+ * @param {number} phase
+ * @param {number} lump
  */
-function addBlob(b, cx, cy, cz, rx, ry, rz, detail, phase = 0, lump = 0.16) {
+function addBlob(b, cx, cy, cz, rx, ry, rz, detail, phase = 0, lump = 0.14) {
   const g = new THREE.IcosahedronGeometry(1, detail)
   const p = g.attributes.position
   for (let i = 0; i < p.count; i++) {
@@ -333,71 +331,62 @@ function addBlob(b, cx, cy, cz, rx, ry, rz, detail, phase = 0, lump = 0.16) {
 /* ==================================================================== hurma */
 
 /**
- * Akdeniz hurması (washingtonia / date palm) — sahil bulvarları için.
- * Konik, hafif eğri halkalı gövde + taçtan ışınsal uzanan kemerli palmiyeler
- * + taç altında 1-2 hurma/polen salkımı.
- *
+ * İnce gövdeli, alçak/orta boylu Akdeniz hurması.
  * @param {{seed?:number, height?:number}} [opts]
- * @returns {{parts:{key:string,geo:THREE.BufferGeometry}[], height:number,
- *            colliderRadius:number, colliderSize:null}}
  */
-export function createPalmTree({ seed = 1, height = 9.5 } = {}) {
+export function createPalmTree({ seed = 1, height = 6.4 } = {}) {
   const rng = makeRng(seed)
-  const S = Math.max(3.5, Number(height) || 9.5)
+  const S = Math.max(2.6, Number(height) || 6.4)
   const slots = createSlots()
   const trunk = slots.get('trunk')
   const frondB = slots.get('frond')
 
-  // ---- gövde: hafif eğri, halkalı, konik
-  const trunkH = S * 0.74
+  const trunkH = S * 0.76
   const leanDir = rng.range(0, Math.PI * 2)
-  const lean = S * rng.range(0.012, 0.05)
+  const lean = S * rng.range(0.01, 0.04)
   const phase = rng.range(0, Math.PI * 2)
-  const rb = 0.15 + S * 0.015 // taban yarıçapı (~0.29 m @ 9.5 m)
-  const rings = 8
+  // Daha ince gövde tabanı
+  const rb = 0.095 + S * 0.01
+  const rings = 7
   const pts = []
   const radii = []
   for (let i = 0; i <= rings; i++) {
     const t = i / rings
-    const lat = lean * Math.pow(t, 1.9) + Math.sin(t * 2.4 + phase) * 0.035 * S * t * t
-    const wob = Math.sin(t * 5.2 + phase * 1.7) * 0.02 * S * t
+    const lat = lean * Math.pow(t, 1.9) + Math.sin(t * 2.4 + phase) * 0.025 * S * t * t
+    const wob = Math.sin(t * 5.2 + phase * 1.7) * 0.015 * S * t
     pts.push([
       Math.cos(leanDir) * lat + Math.cos(leanDir + 1.57) * wob,
       trunkH * t,
       Math.sin(leanDir) * lat + Math.sin(leanDir + 1.57) * wob
     ])
-    // halka atışı: her ikinci boğumda hafif şişkinlik
     radii.push(rb * (1 - 0.52 * t) * (i % 2 === 0 ? 1 : 0.93))
   }
-  addTube(trunk, pts, radii, 9, true)
+  addTube(trunk, pts, radii, 8, true)
 
   const top = pts[pts.length - 1]
   const crownY = top[1]
 
-  // ---- lifli taç yuvası (gövde tepesinde genişleyen yaka)
   addTube(
     trunk,
     [
-      [top[0], crownY - S * 0.02, top[2]],
-      [top[0], crownY + S * 0.03, top[2]]
+      [top[0], crownY - S * 0.015, top[2]],
+      [top[0], crownY + S * 0.025, top[2]]
     ],
-    [rb * 0.5, rb * 1.15],
+    [rb * 0.55, rb * 1.1],
     8
   )
 
-  // ---- palmiyeler: 10–12 kemerli yaprak
-  const nF = 10 + (rng.next() < 0.5 ? 0 : 1)
-  const Lbase = S * 0.33
-  const w0 = S * 0.028 + 0.04
-  const nodes = 6
-  // taç dengesi: karşılıklı yaprakların boyu birbirini dengeler (ağırlık merkezi
-  // gövdeye yakın kalsın) — yine de her yaprak kendi rastgeleliğini korur
+  // Daha dar ve kısa palmiye yaprakları
+  const nF = 9 + (rng.next() < 0.5 ? 0 : 1)
+  const Lbase = S * 0.24
+  const w0 = S * 0.02 + 0.028
+  const nodes = 5
   const crownPhase = rng.range(0, Math.PI * 2)
   for (let f = 0; f < nF; f++) {
     const ang = (f / nF) * Math.PI * 2 + rng.sym(0.14)
-    const len = Lbase * (1 + 0.26 * Math.sin(ang * 2 + crownPhase)) * rng.range(0.95, 1.05)
-    const upK = rng.range(0.5, 1.0)
-    const droopK = rng.range(0.8, 1.35)
+    const len = Lbase * (1 + 0.2 * Math.sin(ang * 2 + crownPhase)) * rng.range(0.95, 1.05)
+    const upK = rng.range(0.45, 0.9)
+    const droopK = rng.range(0.85, 1.35)
     const ca = Math.cos(ang)
     const sa = Math.sin(ang)
     const px = -sa
@@ -409,12 +398,12 @@ export function createPalmTree({ seed = 1, height = 9.5 } = {}) {
       const y = crownY + len * (upK * u - droopK * u * u * 0.9)
       const cx = top[0] + ca * r
       const cz = top[2] + sa * r
-      const w = w0 * Math.pow(1 - u, 0.8)
+      const w = w0 * Math.pow(1 - u, 0.82)
       ringList.push([
-        [cx, y + w * 0.6, cz], // üst sırt
-        [cx + px * w, y + w * 0.04, cz + pz * w], // yan +
-        [cx, y - w * 0.38, cz], // alt sırt
-        [cx - px * w, y + w * 0.04, cz - pz * w] // yan -
+        [cx, y + w * 0.55, cz],
+        [cx + px * w, y + w * 0.04, cz + pz * w],
+        [cx, y - w * 0.35, cz],
+        [cx - px * w, y + w * 0.04, cz - pz * w]
       ])
     }
     for (let i = 0; i < nodes; i++) {
@@ -430,48 +419,46 @@ export function createPalmTree({ seed = 1, height = 9.5 } = {}) {
     }
   }
 
-  // ---- hurma / polen salkımı (taç altında 1–2 adet)
-  const nCluster = rng.next() < 0.8 ? 2 : 1
+  const nCluster = rng.next() < 0.75 ? 2 : 1
   for (let i = 0; i < nCluster; i++) {
     const ang = rng.range(0, Math.PI * 2)
-    const off = S * rng.range(0.03, 0.06)
-    const rr = S * rng.range(0.022, 0.032) + 0.05
+    const off = S * rng.range(0.025, 0.05)
+    const rr = S * rng.range(0.018, 0.026) + 0.035
     addBlob(
       trunk,
       top[0] + Math.cos(ang) * off,
-      crownY - S * 0.07,
+      crownY - S * 0.06,
       top[2] + Math.sin(ang) * off,
       rr,
-      rr * 1.9,
+      rr * 1.7,
       rr,
       0,
       rng.range(0, 6)
     )
   }
 
-  return makeResult(slots.finish(), { targetHeight: S, colliderRadius: 0.4 })
+  return makeResult(slots.finish(), { targetHeight: S, colliderRadius: 0.24 })
 }
 
 /* ==================================================================== çınar */
 
 /**
- * Geniş taçlı yapraklı çınar (platanus) — park ve kaldırım ağacı.
- *
+ * İnce gövdeli, daha dar ve alçak taçlı park/kaldırım ağacı.
  * @param {{seed?:number, height?:number}} [opts]
  */
-export function createPlaneTree({ seed = 1, height = 8.5 } = {}) {
+export function createPlaneTree({ seed = 1, height = 5.6 } = {}) {
   const rng = makeRng(seed + 101)
-  const S = Math.max(3, Number(height) || 8.5)
+  const S = Math.max(2.4, Number(height) || 5.6)
   const slots = createSlots()
   const trunkB = slots.get('trunk')
   const leafB = slots.get('leaf')
   const darkB = slots.get('leafDark')
 
-  // ---- kısa, kalın gövde
-  const trunkH = S * 0.34
-  const rb = S * 0.05 + 0.06
+  // ---- daha ince gövde
+  const trunkH = S * 0.38
+  const rb = S * 0.028 + 0.04
   const leanDir = rng.range(0, Math.PI * 2)
-  const lean = S * rng.range(0.006, 0.025)
+  const lean = S * rng.range(0.005, 0.02)
   addTube(
     trunkB,
     [
@@ -479,84 +466,80 @@ export function createPlaneTree({ seed = 1, height = 8.5 } = {}) {
       [Math.cos(leanDir) * lean * 0.4, trunkH * 0.55, Math.sin(leanDir) * lean * 0.4],
       [Math.cos(leanDir) * lean, trunkH, Math.sin(leanDir) * lean]
     ],
-    [rb, rb * 0.78, rb * 0.66],
-    9,
+    [rb, rb * 0.78, rb * 0.65],
+    8,
     true
   )
 
-  // ---- ana dallar
-  const nB = 3 + (rng.next() < 0.5 ? 0 : 1)
+  // ---- ince ana dallar
+  const nB = 3
   for (let i = 0; i < nB; i++) {
-    const a = (i / nB) * Math.PI * 2 + rng.sym(0.55)
-    const reach = S * rng.range(0.15, 0.26)
-    const start = [0, trunkH * rng.range(0.72, 0.98), 0]
-    const mid = [Math.cos(a) * reach * 0.5, trunkH + S * rng.range(0.1, 0.16), Math.sin(a) * reach * 0.5]
-    const end = [Math.cos(a) * reach, trunkH + S * rng.range(0.2, 0.3), Math.sin(a) * reach]
-    addTube(trunkB, [start, mid, end], [rb * 0.46, rb * 0.3, rb * 0.15], 6, true)
+    const a = (i / nB) * Math.PI * 2 + rng.sym(0.45)
+    const reach = S * rng.range(0.1, 0.16)
+    const start = [0, trunkH * rng.range(0.75, 0.96), 0]
+    const mid = [Math.cos(a) * reach * 0.5, trunkH + S * rng.range(0.07, 0.12), Math.sin(a) * reach * 0.5]
+    const end = [Math.cos(a) * reach, trunkH + S * rng.range(0.14, 0.22), Math.sin(a) * reach]
+    addTube(trunkB, [start, mid, end], [rb * 0.44, rb * 0.28, rb * 0.14], 6, true)
   }
 
-  // ---- geniş, tümsekli taç: 5 büyük + 2 dolgu topağı
+  // ---- daha dar ve kompakt taç
   const cyBase = trunkH
   const lum = rng.range(0, 6)
-  for (let i = 0; i < 5; i++) {
-    const a = (i / 5) * Math.PI * 2 + rng.sym(0.5)
-    const ring = i === 0 ? S * 0.05 : S * rng.range(0.17, 0.3)
-    const cy = cyBase + S * (i === 0 ? 0.42 : rng.range(0.28, 0.44))
-    const rr = S * rng.range(0.2, 0.27)
-    const blobB = rng.next() < 0.34 ? darkB : leafB
+  for (let i = 0; i < 4; i++) {
+    const a = (i / 4) * Math.PI * 2 + rng.sym(0.45)
+    const ring = i === 0 ? S * 0.03 : S * rng.range(0.1, 0.17)
+    const cy = cyBase + S * (i === 0 ? 0.32 : rng.range(0.2, 0.32))
+    const rr = S * rng.range(0.135, 0.18)
+    const blobB = rng.next() < 0.35 ? darkB : leafB
     addBlob(
       blobB,
       Math.cos(a) * ring,
       cy,
       Math.sin(a) * ring,
       rr,
-      rr * rng.range(0.76, 0.94),
-      rr * rng.range(0.9, 1.1),
+      rr * rng.range(0.78, 0.92),
+      rr * rng.range(0.92, 1.05),
       1,
       lum + i * 1.7
     )
   }
-  for (let i = 0; i < 2; i++) {
-    const a = rng.range(0, Math.PI * 2)
-    const ring = S * rng.range(0.22, 0.34)
-    const rr = S * rng.range(0.13, 0.18)
-    const blobB = rng.next() < 0.4 ? darkB : leafB
-    addBlob(
-      blobB,
-      Math.cos(a) * ring,
-      cyBase + S * rng.range(0.16, 0.3),
-      Math.sin(a) * ring,
-      rr,
-      rr * 0.9,
-      rr,
-      0,
-      lum + 9 + i * 2.3
-    )
-  }
+  const aFill = rng.range(0, Math.PI * 2)
+  const rFill = S * rng.range(0.12, 0.18)
+  const rrFill = S * rng.range(0.095, 0.13)
+  addBlob(
+    rng.next() < 0.4 ? darkB : leafB,
+    Math.cos(aFill) * rFill,
+    cyBase + S * rng.range(0.14, 0.24),
+    Math.sin(aFill) * rFill,
+    rrFill,
+    rrFill * 0.88,
+    rrFill,
+    0,
+    lum + 9
+  )
 
-  return makeResult(slots.finish(), { targetHeight: S, colliderRadius: 0.45 })
+  return makeResult(slots.finish(), { targetHeight: S, colliderRadius: 0.26 })
 }
 
 /* ==================================================================== çam */
 
 /**
- * Ege / kızılçam (calabrian pine) — düz gövde + 3–4 düzensiz konik kat.
- *
+ * İnce gövdeli, dar konik katlı ve daha alçak kızılçam.
  * @param {{seed?:number, height?:number}} [opts]
  */
-export function createPineTree({ seed = 1, height = 10 } = {}) {
+export function createPineTree({ seed = 1, height = 6.2 } = {}) {
   const rng = makeRng(seed + 313)
-  const S = Math.max(4, Number(height) || 10)
+  const S = Math.max(2.6, Number(height) || 6.2)
   const slots = createSlots()
   const trunkB = slots.get('trunk')
   const leafB = slots.get('leaf')
   const darkB = slots.get('leafDark')
 
-  // ---- düz, ince gövdeli direk
+  // ---- ince gövde
   const trunkH = S * 0.9
-  const rb = S * 0.034
+  const rb = S * 0.022
   const leanDir = rng.range(0, Math.PI * 2)
-  const lean = S * rng.range(0.002, 0.014)
+  const lean = S * rng.range(0.002, 0.012)
   addTube(
     trunkB,
     [
@@ -569,46 +552,44 @@ export function createPineTree({ seed = 1, height = 10 } = {}) {
     true
   )
 
-  // ---- üst üste binen, düzensiz konik katlar
-  const nT = 4
-  const tierH = S * 0.27
+  // ---- dar ve kompakt konik katlar
+  const nT = 3
+  const tierH = S * 0.28
   for (let i = 0; i < nT; i++) {
-    const t = i / (nT - 1)
-    const topY = S * (0.4 + 0.19 * i) * rng.range(0.97, 1.03)
-    const R = S * (0.25 - 0.155 * t) * rng.range(0.9, 1.12)
+    const t = i / Math.max(1, nT - 1)
+    const topY = S * (0.46 + 0.25 * i) * rng.range(0.97, 1.03)
+    const R = S * (0.175 - 0.08 * t) * rng.range(0.92, 1.08)
     const b = i % 2 === 0 ? leafB : rng.next() < 0.45 ? darkB : leafB
     addIrregularCone(
       b,
-      Math.cos(leanDir) * lean * t * 0.8,
+      Math.cos(leanDir) * lean * t * 0.7,
       topY - tierH,
-      Math.sin(leanDir) * lean * t * 0.8,
+      Math.sin(leanDir) * lean * t * 0.7,
       R,
       tierH,
-      12,
+      10,
       rng,
-      0.16
+      0.13
     )
   }
 
-  return makeResult(slots.finish(), { targetHeight: S, colliderRadius: 0.4 })
+  return makeResult(slots.finish(), { targetHeight: S, colliderRadius: 0.24 })
 }
 
 /* =================================================================== servi */
 
 /**
- * İnce, koyu servi (cupressus) — bahçe vurgusu / servi sıraları.
- *
+ * İnce, zarif servi.
  * @param {{seed?:number, height?:number}} [opts]
  */
-export function createCypressTree({ seed = 1, height = 7.5 } = {}) {
+export function createCypressTree({ seed = 1, height = 5.2 } = {}) {
   const rng = makeRng(seed + 577)
-  const S = Math.max(2.5, Number(height) || 7.5)
+  const S = Math.max(2.0, Number(height) || 5.2)
   const slots = createSlots()
   const trunkB = slots.get('trunk')
   const darkB = slots.get('leafDark')
 
-  // ---- ince gövde
-  const trunkH = S * 0.3
+  const trunkH = S * 0.32
   addTube(
     trunkB,
     [
@@ -616,34 +597,33 @@ export function createCypressTree({ seed = 1, height = 7.5 } = {}) {
       [0, trunkH * 0.6, 0],
       [0, trunkH, 0]
     ],
-    [S * 0.022 + 0.04, S * 0.017 + 0.03, S * 0.012 + 0.02],
+    [S * 0.016 + 0.025, S * 0.012 + 0.02, S * 0.009 + 0.015],
     6,
     true
   )
 
-  // ---- iğ biçimli (spindle) tek uzun taç
   const prof = [
-    [0.13, 0.28],
-    [0.24, 0.62],
-    [0.36, 0.88],
-    [0.48, 1.0],
-    [0.6, 0.92],
-    [0.72, 0.72],
-    [0.84, 0.46],
-    [0.93, 0.24]
+    [0.14, 0.26],
+    [0.25, 0.58],
+    [0.37, 0.82],
+    [0.49, 0.94],
+    [0.61, 0.86],
+    [0.73, 0.66],
+    [0.84, 0.42],
+    [0.93, 0.22]
   ]
-  const sides = 12
-  const widthK = S * rng.range(0.1, 0.125)
+  const sides = 10
+  const widthK = S * rng.range(0.075, 0.095)
   const phase = rng.range(0, 6)
   const rings = []
   for (let i = 0; i < prof.length; i++) {
     const ty = prof[i][0]
     const rf = prof[i][1]
     const ring = []
-    const rBase = widthK * rf * rng.range(0.94, 1.08)
+    const rBase = widthK * rf * rng.range(0.94, 1.06)
     for (let j = 0; j < sides; j++) {
       const a = (j / sides) * Math.PI * 2 + Math.sin(ty * 4 + phase) * 0.06
-      const jit = 1 + rng.sym(0.08)
+      const jit = 1 + rng.sym(0.07)
       ring.push([Math.cos(a) * rBase * jit, ty * S, Math.sin(a) * rBase * jit])
     }
     rings.push(ring)
@@ -660,46 +640,42 @@ export function createCypressTree({ seed = 1, height = 7.5 } = {}) {
   for (let j = 0; j < sides; j++) {
     darkB.triOut(lastRing[j], lastRing[(j + 1) % sides], apex, [0, S * 0.82, 0])
   }
-  // taban kapağı (aşağıdan bakıldığında boşluk kalmasın)
   const firstRing = rings[0]
   for (let j = 0; j < sides; j++) {
     darkB.triOut(firstRing[j], firstRing[(j + 1) % sides], [0, prof[0][0] * S, 0], [0, -1, 0])
   }
 
-  return makeResult(slots.finish(), { targetHeight: S, colliderRadius: 0.3 })
+  return makeResult(slots.finish(), { targetHeight: S, colliderRadius: 0.2 })
 }
 
 /* ==================================================================== çalı */
 
 /**
- * Alçak süs çalısı — 3 üst üste binmiş topak + yayvan taban örtüsü.
- *
+ * Alçak süs çalısı.
  * @param {{seed?:number, radius?:number}} [opts]
  */
-export function createShrub({ seed = 1, radius = 0.9 } = {}) {
+export function createShrub({ seed = 1, radius = 0.75 } = {}) {
   const rng = makeRng(seed + 707)
-  const R = Math.max(0.25, Number(radius) || 0.9)
+  const R = Math.max(0.25, Number(radius) || 0.75)
   const slots = createSlots()
   const bushB = slots.get('bush')
   const phase = rng.range(0, 6)
 
-  // ---- yayvan, hafif daha koyu okunan taban
-  addBlob(bushB, 0, R * 0.3, 0, R * 0.9, R * 0.4, R * 0.86, 0, phase, 0.1)
+  addBlob(bushB, 0, R * 0.28, 0, R * 0.86, R * 0.36, R * 0.82, 0, phase, 0.1)
 
-  // ---- üst topaklar (genişlik ~2R'yi aşmasın → colliderSize 2R ile uyumlu)
   const n = 3
   for (let i = 0; i < n; i++) {
     const a = (i / n) * Math.PI * 2 + rng.sym(0.6)
-    const ring = R * rng.range(0.12, 0.26)
-    const rr = R * rng.range(0.5, 0.62)
+    const ring = R * rng.range(0.1, 0.22)
+    const rr = R * rng.range(0.45, 0.56)
     addBlob(
       bushB,
       Math.cos(a) * ring,
-      R * rng.range(0.42, 0.58),
+      R * rng.range(0.38, 0.52),
       Math.sin(a) * ring,
       rr,
-      rr * rng.range(0.78, 0.95),
-      rr * rng.range(0.85, 1.05),
+      rr * rng.range(0.76, 0.9),
+      rr * rng.range(0.84, 0.98),
       1,
       phase + i * 2.2
     )
@@ -709,28 +685,25 @@ export function createShrub({ seed = 1, radius = 0.9 } = {}) {
   seatOnGround(parts)
   return makeResult(parts, {
     colliderRadius: 0,
-    colliderSize: { w: R * 2, d: R * 2 }
+    colliderSize: { w: R * 1.8, d: R * 1.8 }
   })
 }
 
 /* ==================================================================== çit */
 
 /**
- * Düz budanmış çit koşusu (X ekseni boyunca `length`, `height` yüksekliğinde).
- * Üst kenar hafif dalgalı/yuvarlatılmış; tabanda ince toprak şeridi.
- *
+ * Düz budanmış çit koşusu.
  * @param {{length?:number, height?:number, seed?:number}} [opts]
  */
-export function createHedgeRun({ length = 6, height = 0.85, seed = 1 } = {}) {
+export function createHedgeRun({ length = 6, height = 0.75, seed = 1 } = {}) {
   const rng = makeRng(seed + 919)
   const L = Math.max(0.6, Number(length) || 6)
-  const H = Math.max(0.25, Number(height) || 0.85)
-  const HD = 0.45 // yarım derinlik (toplam 0.9 m)
+  const H = Math.max(0.25, Number(height) || 0.75)
+  const HD = 0.4
   const slots = createSlots()
   const hedgeB = slots.get('hedge')
   const soilB = slots.get('soil')
 
-  // Kesit profili (z, y) — alt köşeden başlayıp saat yönünün tersine kapanır.
   const prof = [
     [-HD, 0],
     [HD, 0],
@@ -740,7 +713,6 @@ export function createHedgeRun({ length = 6, height = 0.85, seed = 1 } = {}) {
     [-HD * 0.8, H * 0.9],
     [-HD, H * 0.58]
   ]
-  // Profil yönü (işaretli alan) → kenar dış normalleri
   let area = 0
   for (let i = 0; i < prof.length; i++) {
     const a = prof[i]
@@ -755,20 +727,17 @@ export function createHedgeRun({ length = 6, height = 0.85, seed = 1 } = {}) {
     return ccw ? [0, dy, -dz] : [0, -dy, dz]
   })
 
-  // X boyunca kesitler
   const seg = Math.max(3, Math.min(12, Math.round(L / 0.8)))
   const sections = []
   for (let i = 0; i <= seg; i++) {
     const t = i / seg
     const x = -L / 2 + L * t
-    // kenar kesitlerinde daha az, ortada daha çok dalgalanma
     const wob = i === 0 || i === seg ? 0.35 : 1
     const hs = 1 + rng.sym(0.05) * wob
     const zs = 1 + rng.sym(0.035) * wob
     const ring = prof.map(([z, y]) => [x, y * hs, z * zs])
     sections.push(ring)
   }
-  // Tepe noktasını tam `H`ye oturt: yalnızca Y ölçeklenir, uzunluk (X) korunur.
   let peak = 0
   for (const ring of sections) for (const v of ring) if (v[1] > peak) peak = v[1]
   if (peak > 1e-6) {
@@ -782,7 +751,6 @@ export function createHedgeRun({ length = 6, height = 0.85, seed = 1 } = {}) {
       hedgeB.quadDir(sections[i][j], sections[i][j2], sections[i + 1][j2], sections[i + 1][j], edgeDirs[j])
     }
   }
-  // uç kapakları
   const capEnd = (ring, sx) => {
     const cxm = ring.reduce((s, v) => s + v[1], 0) / ring.length
     const czm = ring.reduce((s, v) => s + v[2], 0) / ring.length
@@ -794,8 +762,7 @@ export function createHedgeRun({ length = 6, height = 0.85, seed = 1 } = {}) {
   capEnd(sections[0], -1)
   capEnd(sections[sections.length - 1], 1)
 
-  // ---- taban toprak şeridi
-  const sw = HD + 0.12
+  const sw = HD + 0.1
   soilB.quadDir(
     [-L / 2, 0.02, -sw],
     [L / 2, 0.02, -sw],
@@ -807,6 +774,6 @@ export function createHedgeRun({ length = 6, height = 0.85, seed = 1 } = {}) {
   return makeResult(slots.finish(), {
     targetHeight: H,
     colliderRadius: 0,
-    colliderSize: { w: L, d: 0.9 }
+    colliderSize: { w: L, d: 0.8 }
   })
 }
