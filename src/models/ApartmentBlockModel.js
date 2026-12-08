@@ -19,12 +19,6 @@
  *           └───┤       ├───┘
  *               └───────┘                  <-- 1. Dar Uç Burun (simetrik)
  * ─────────────────────────────────────────────────────────────────────────────
- * İÇ DOLAŞIM: Orta bel (waist) çekirdeği, dış cephe formu birebir korunarak
- * "dolu kütle → çevre duvarı + merdiven kuyusu" olarak yeniden kurulur. Kuyunun
- * içinde Z ekseni boyunca iki kollu (U/dönel) bir iç merdiven + ara sahanlık +
- * kat sahanlıkları 19 kat boyunca (y = 0 → 57.0 m) yükselir; çatı döşemesi kuyu
- * ağzı çevresinde halka şeklinde bırakılıp teras olarak korkulukla çevrilir.
- * Giriş, ±X cephesindeki diş arası boşlukla aynı hizada açılan kapıdan sağlanır.
  */
 
 import * as THREE from 'three'
@@ -61,18 +55,6 @@ export const BLOCK_STYLE = {
   parapetHeight: 1.15,
   parapetThickness: 0.35,
   deckThickness: 0.28,
-
-  /** ── İç dolaşım çekirdeği: bel kütlesi içindeki merdiven kuyusu ── */
-  coreShellThickness: 0.32,   // Bel çekirdeği çevre duvarı kalınlığı (m)
-  hallHalfWidthX: 5.20,       // Merdiven salonu yarı genişliği, X (m)
-  hallHalfLengthZ: 3.60,      // Merdiven salonu yarı uzunluğu, Z (m)
-  flightWidth: 1.40,          // Tek merdiven kolu genişliği (m)
-  flightGap: 0.24,            // İki kol arası boşluk (m)
-  risersPerFloor: 16,         // Kat başına rıht sayısı (8 + 8, iki kol)
-  treadDepth: 0.28,           // Basamak burun derinliği (m)
-  landingDepth: 1.40,         // Kat/ara sahanlık derinliği (m)
-  landingThickness: 0.18,     // Sahanlık plaka kalınlığı (m)
-  entranceHeight: 2.35,       // Giriş kapısı boşluğu yüksekliği (m)
 
   /** Çatı üstü simetrik çift makine dairesi */
   machineHeight: 3.2,
@@ -178,185 +160,22 @@ export function createApartmentBlock({
     addTier(shoulderW, shoulderD, 0, sz * shoulderCenterZ, pal.facade, true)
   }
 
-  /* ---- 4. Orta Bel Çekirdeği: İç Merdiven Kuyusu + Sağ/Sol Simetrik Dişler ---- */
+  /* ---- 4. Orta Bel Çekirdeği ve Sağ/Sol Simetrik Dişli Çıkıntılar ---- */
   const waistCoreW = w * S.waistWidthRatio
-  const halfCoreW = waistCoreW / 2
-  const halfCoreD = waistD / 2
+  // İçeride kalan çekirdek gövde (şaft diplerini oluşturur)
+  addBox(waistCoreW, blockH, waistD, 0, 0, 0, pal.shaft)
+  addBox(waistCoreW, S.deckThickness, waistD, 0, blockH, 0, 'deck')
 
-  // Diş ritmi (giriş kapısı, iki diş arasındaki boşluğa hizalanır)
+  // Orta belin hem sağına (+X) hem soluna (-X) simetrik ritmik modüller (dişler)
   const count = S.waistToothCount
   const totalGaps = (count + 1) * S.shaftGapWidth
   const toothD = Math.max(1.2, (waistD - totalGaps) / count)
   const toothW = S.waistToothDepth
-  const toothX = halfCoreW + toothW / 2
+  const toothX = waistCoreW / 2 + toothW / 2
 
-  /* ── 4a. Merdiven salonu (kuyu) ölçüleri — dış kütle birebir korunur ── */
-  const hallHW = Math.min(S.hallHalfWidthX, halfCoreW - S.coreShellThickness - 0.4)
-  const hallHL = Math.min(S.hallHalfLengthZ, halfCoreD - S.coreShellThickness - 0.4)
-  const wallThickX = halfCoreW - hallHW
-  const wallThickZ = halfCoreD - hallHL
-
-  /* ── 4b. Kuyu çevresi çevre duvarları (dış yüzler eskisiyle aynı) ── */
-  // ±Z duvarlar: tam X genişliğinde (köşeleri kapatır, eski dolu kütlenin dış yüzü)
-  for (const sz of [-1, 1]) {
-    addBox(
-      waistCoreW,
-      blockH,
-      wallThickZ,
-      0,
-      0,
-      sz * (hallHL + wallThickZ / 2),
-      pal.shaft
-    )
-  }
-
-  // −X duvar (sağır)
-  addBox(wallThickX, blockH, hallHL * 2, -halfCoreW + wallThickX / 2, 0, 0, pal.shaft)
-
-  /* ── 4c. +X duvar: diş arası boşlukla hizalı giriş kapısı boşluğu ── */
-  // Boşluk 1 merkezi: -halfCoreD + gap + toothD + gap/2
-  const doorZ = -halfCoreD + S.shaftGapWidth + toothD + S.shaftGapWidth / 2
-  const doorW = Math.max(0.7, S.shaftGapWidth - 0.2)
-  const doorZ0 = doorZ - doorW / 2
-  const doorZ1 = doorZ + doorW / 2
-  const wallXCenter = halfCoreW - wallThickX / 2
-
-  // Kapı aralığının altında/üstünde kalan duvar parçaları
-  addBox(
-    wallThickX,
-    blockH,
-    doorZ0 + hallHL,
-    wallXCenter,
-    0,
-    (-hallHL + doorZ0) / 2,
-    pal.shaft
-  )
-  addBox(
-    wallThickX,
-    blockH,
-    hallHL - doorZ1,
-    wallXCenter,
-    0,
-    (doorZ1 + hallHL) / 2,
-    pal.shaft
-  )
-  // Kapı üstü lento (boşluğun üstünü kapatır)
-  addBox(
-    wallThickX,
-    blockH - S.entranceHeight,
-    doorW,
-    wallXCenter,
-    S.entranceHeight,
-    doorZ,
-    pal.shaft
-  )
-
-  /* ── 4d. Çatı (57.0 m) döşemesi: merdiven kuyusu ağzı açık halka ── */
-  const flightX = (S.flightWidth + S.flightGap) / 2
-  const riser = S.floorHeight / S.risersPerFloor
-  const perFlight = Math.round(S.risersPerFloor / 2)
-  const treadsPerFlight = Math.max(2, perFlight - 1)
-  const runLength = treadsPerFlight * S.treadDepth
-
-  const flightZ0 = -hallHL + S.landingDepth          // ilk basamak ön yüzü
-  const midZ0 = flightZ0 + runLength                 // ara sahanlık başlangıcı
-  const midZ1 = midZ0 + S.landingDepth               // ara sahanlık bitişi
-
-  // Açık kuyu ağzı: çatı terasına bakan, çıkış sahanlığını ve merdiven başını
-  // serbest bırakan boşluk. Karşı yöndeki (midZ1 → +Z) halka teras olarak kalır.
-  const holeX = flightX + S.flightWidth / 2 + 0.2
-  const holeZ0 = -halfCoreD
-  const holeZ1 = midZ1
-
-  // Halka döşeme — kuyu ağzını serbest bırakan 3 parça (üst yüzey: 57.28 m)
-  addBox(waistCoreW, S.deckThickness, halfCoreD - holeZ1, 0, blockH, (holeZ1 + halfCoreD) / 2, 'deck')
-  for (const sx of [-1, 1]) {
-    addBox(
-      halfCoreW - holeX,
-      S.deckThickness,
-      holeZ1 - holeZ0,
-      sx * (holeX + (halfCoreW - holeX) / 2),
-      blockH,
-      (holeZ0 + holeZ1) / 2,
-      'deck'
-    )
-  }
-
-  // Kuyu ağzı korkuluğu YOK: döşemenin yan parçaları (|x| > holeX) tam kat
-  // kotu (57.0 m) üzerine oturduğundan, çıkış sahanlığından terasa 0.28 m'lik
-  // yürünebilir bir basamak oluşur. Kuyu ağzının kuzey kenarını ise bel
-  // çekirdeğinin ±Z duvarı (üst kot 57.0 m) doğal bordür olarak kapatır.
-
-  /* ── 4e. 19 kat boyunca iki kollu (dönel) iç merdiven + sahanlıklar ── */
-  for (let f = 0; f < S.floors; f++) {
-    const base = f * S.floorHeight          // kat kotu
-    const half = base + S.floorHeight / 2   // ara sahanlık kotu
-
-    // Kat sahanlığı (giriş/çıkış): üst yüzey tam kat kotunda
-    addBox(
-      hallHW * 2,
-      S.landingThickness,
-      S.landingDepth,
-      0,
-      base - S.landingThickness,
-      -hallHL + S.landingDepth / 2,
-      'concrete'
-    )
-
-    // Ara sahanlık (yarım kat)
-    addBox(
-      hallHW * 2,
-      S.landingThickness,
-      S.landingDepth,
-      0,
-      half - S.landingThickness,
-      midZ0 + S.landingDepth / 2,
-      'concrete'
-    )
-
-    // A kolu (−X): giriş kotundan +Z yönünde ara sahanlığa tırmanır
-    for (let k = 0; k < treadsPerFlight; k++) {
-      addBox(
-        S.flightWidth,
-        (k + 1) * riser,
-        S.treadDepth,
-        -flightX,
-        base,
-        flightZ0 + (k + 0.5) * S.treadDepth,
-        'concrete'
-      )
-    }
-
-    // B kolu (+X): ara sahanlıktan −Z yönünde üst kat sahanlığına tırmanır
-    for (let k = 0; k < treadsPerFlight; k++) {
-      addBox(
-        S.flightWidth,
-        (k + 1) * riser,
-        S.treadDepth,
-        flightX,
-        half,
-        midZ0 - (k + 0.5) * S.treadDepth,
-        'concrete'
-      )
-    }
-  }
-
-  // Çatı kotundaki (57.0 m) nihai çıkış sahanlığı — son kolun 8. rıhtını tamamlar
-  // ve kuyu ağzından çatı terasına (57.28 m) geçişi sağlar.
-  addBox(
-    hallHW * 2,
-    S.landingThickness,
-    S.landingDepth,
-    0,
-    blockH - S.landingThickness,
-    -hallHL + S.landingDepth / 2,
-    'concrete'
-  )
-
-  // Orta belin hem sağına (+X) hem soluna (-X) simetrik ritmik modüller (dişler)
   for (let i = 0; i < count; i++) {
     const tz =
-      -halfCoreD + S.shaftGapWidth + toothD / 2 + i * (toothD + S.shaftGapWidth)
+      -waistD / 2 + S.shaftGapWidth + toothD / 2 + i * (toothD + S.shaftGapWidth)
 
     // Sağ cephe (+X) ve sol cephe (-X) tam simetrik çıkıntılar
     for (const sx of [-1, 1]) {
