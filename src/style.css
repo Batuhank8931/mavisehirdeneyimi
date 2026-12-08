@@ -3,7 +3,18 @@
   --accent-dim: rgba(255, 179, 71, 0.55);
   --panel: rgba(10, 12, 16, 0.62);
   --stroke: rgba(255, 255, 255, 0.14);
+  --stroke-soft: rgba(255, 255, 255, 0.08);
   --font: 'Segoe UI', 'Inter', system-ui, -apple-system, sans-serif;
+
+  /* cam panel ortak dili */
+  --glass: rgba(10, 13, 17, 0.58);
+  --glass-blur: blur(12px) saturate(1.05);
+  --glass-inner: inset 0 1px 0 rgba(255, 255, 255, 0.1),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.03);
+  --glass-shadow: 0 12px 32px rgba(0, 0, 0, 0.48);
+  --radius-panel: 12px;
+  --radius-pill: 999px;
+  --hud-ease: 160ms ease;
 }
 
 * {
@@ -111,6 +122,7 @@ body {
   place-items: center;
   background: rgba(5, 7, 10, 0.72);
   backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
   z-index: 30;
   cursor: pointer;
 }
@@ -191,6 +203,24 @@ body {
   border-radius: 50%;
   background: rgba(255, 255, 255, 0.75);
   box-shadow: 0 0 0 1.5px rgba(0, 0, 0, 0.45);
+  transition: transform var(--hud-ease), background-color var(--hud-ease),
+    box-shadow var(--hud-ease), opacity var(--hud-ease);
+}
+
+/* koşarken: crosshair hafif büyür ve amber ton alır */
+#hud.sprinting #crosshair {
+  transform: scale(1.6);
+  background: rgba(255, 179, 71, 0.92);
+  box-shadow: 0 0 0 1.5px rgba(0, 0, 0, 0.5),
+    0 0 10px rgba(255, 179, 71, 0.55);
+}
+
+/* havadayken: crosshair soluklaşır, hafifçe yukarı kayar */
+#hud.airborne #crosshair {
+  opacity: 0.6;
+  transform: translateY(-2px) scale(1.1);
+  box-shadow: 0 0 0 1.5px rgba(0, 0, 0, 0.45),
+    0 -7px 0 -2px rgba(255, 255, 255, 0.55);
 }
 
 /* --------------------------------------------------------------- minimap */
@@ -200,6 +230,8 @@ body {
   bottom: 22px;
   width: 180px;
   height: 180px;
+  filter: drop-shadow(0 0 0 rgba(255, 179, 71, 0));
+  transition: filter var(--hud-ease);
 }
 
 #minimap {
@@ -208,30 +240,57 @@ body {
   display: block;
   border-radius: 50%;
   background: #10161c;
-  box-shadow: 0 10px 34px rgba(0, 0, 0, 0.6), inset 0 0 26px rgba(0, 0, 0, 0.75);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.62),
+    inset 0 0 26px rgba(0, 0, 0, 0.78);
 }
 
+/* çift halka: dış ince açık çizgi + iç koyu gömme */
 .mm-ring {
   position: absolute;
   inset: 0;
   border-radius: 50%;
-  border: 2px solid rgba(255, 255, 255, 0.2);
-  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.5);
+  border: 1px solid rgba(255, 255, 255, 0.26);
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.55),
+    inset 0 0 0 3px rgba(255, 255, 255, 0.05),
+    0 0 0 4px rgba(8, 11, 15, 0.45);
+  pointer-events: none;
+}
+
+.mm-ring::after {
+  content: '';
+  position: absolute;
+  inset: 6px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.06);
 }
 
 .mm-n {
   position: absolute;
-  top: -3px;
+  top: -4px;
   left: 50%;
   transform: translateX(-50%);
-  font-size: 0.62rem;
+  font-size: 0.6rem;
   font-weight: 700;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.1em;
+  line-height: 1;
   color: var(--accent);
-  background: rgba(10, 12, 16, 0.9);
-  border: 1px solid var(--stroke);
-  border-radius: 4px;
-  padding: 1px 5px;
+  background: rgba(9, 12, 16, 0.92);
+  border: 1px solid rgba(255, 179, 71, 0.32);
+  border-radius: 5px;
+  padding: 2px 6px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.5),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+/* koşarken: minimap çevresinde soluk amber ışıma */
+#hud.sprinting #minimap-wrap {
+  filter: drop-shadow(0 0 9px rgba(255, 179, 71, 0.35));
+}
+
+/* koşarken: minimap halkası amber'e döner */
+#hud.sprinting .mm-ring {
+  border-color: rgba(255, 179, 71, 0.42);
+  transition: border-color var(--hud-ease);
 }
 
 /* ----------------------------------------------------------------- stats */
@@ -239,32 +298,43 @@ body {
   position: absolute;
   right: 22px;
   top: 22px;
-  min-width: 132px;
-  padding: 0.6rem 0.8rem;
-  background: var(--panel);
+  min-width: 148px;
+  padding: 0.7rem 0.85rem;
+  background: var(--glass);
   border: 1px solid var(--stroke);
-  border-radius: 10px;
+  border-radius: var(--radius-panel);
   font-size: 0.72rem;
-  backdrop-filter: blur(8px);
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
+  box-shadow: var(--glass-shadow), var(--glass-inner);
 }
 
 #stats .row {
   display: flex;
+  align-items: baseline;
   justify-content: space-between;
-  gap: 1rem;
-  line-height: 1.65;
+  gap: 1.1rem;
+  line-height: 1.7;
+}
+
+#stats .row + .row {
+  border-top: 1px solid rgba(255, 255, 255, 0.055);
 }
 
 #stats .k {
   color: #8493a1;
-  letter-spacing: 0.1em;
-  font-size: 0.64rem;
+  letter-spacing: 0.12em;
+  font-size: 0.62rem;
+  text-transform: uppercase;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6);
 }
 
 #stats .v {
   color: #f0f4f8;
   font-variant-numeric: tabular-nums;
   font-weight: 600;
+  letter-spacing: 0.02em;
+  transition: color var(--hud-ease), text-shadow var(--hud-ease);
 }
 
 #stats .v em {
@@ -274,6 +344,12 @@ body {
   margin-left: 2px;
 }
 
+/* koşarken: hız değeri amber vurgulu */
+#hud.sprinting #speed {
+  color: var(--accent);
+  text-shadow: 0 0 10px rgba(255, 179, 71, 0.5);
+}
+
 /* -------------------------------------------------------------- district */
 #district {
   position: absolute;
@@ -281,10 +357,12 @@ body {
   top: 26px;
   transform: translateX(-50%);
   font-size: 0.72rem;
-  letter-spacing: 0.3em;
+  letter-spacing: 0.34em;
   font-weight: 600;
-  color: rgba(255, 255, 255, 0.72);
-  text-shadow: 0 2px 12px rgba(0, 0, 0, 0.9);
+  color: rgba(255, 255, 255, 0.78);
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.95),
+    0 4px 18px rgba(0, 0, 0, 0.7);
+  white-space: nowrap;
 }
 
 /* ------------------------------------------------------------------ hint */
@@ -294,20 +372,44 @@ body {
   bottom: 24px;
   transform: translateX(-50%);
   display: flex;
-  gap: 1.1rem;
-  padding: 0.45rem 1rem;
-  background: var(--panel);
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.4rem 0.5rem;
+  background: var(--glass);
   border: 1px solid var(--stroke);
-  border-radius: 999px;
-  font-size: 0.68rem;
+  border-radius: var(--radius-pill);
+  font-size: 0.66rem;
   color: #93a0ad;
-  backdrop-filter: blur(8px);
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
+  box-shadow: var(--glass-shadow), var(--glass-inner);
   white-space: nowrap;
 }
 
+#hint span {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.2rem 0.6rem 0.2rem 0.45rem;
+  border-radius: var(--radius-pill);
+  background: rgba(255, 255, 255, 0.045);
+  border: 1px solid rgba(255, 255, 255, 0.05);
+  letter-spacing: 0.04em;
+}
+
+/* tuş kapağı görünümü */
 #hint b {
-  color: #eef2f6;
-  font-weight: 600;
+  display: inline-block;
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-size: 0.62rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: #f3f6fa;
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: 0 1px 0 rgba(0, 0, 0, 0.5),
+    inset 0 1px 0 rgba(255, 255, 255, 0.12);
 }
 
 @media (max-width: 760px) {
@@ -317,9 +419,47 @@ body {
   #minimap-wrap {
     width: 130px;
     height: 130px;
+    left: 14px;
+    bottom: 14px;
   }
   #minimap {
     width: 130px;
     height: 130px;
+  }
+  #stats {
+    min-width: 132px;
+    right: 14px;
+    top: 14px;
+  }
+}
+
+/* ------------------------------------------- hareket azaltma tercihi */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
+
+  .bar i {
+    animation: none !important;
+    width: 100%;
+    background: var(--accent-dim);
+    opacity: 0.6;
+  }
+
+  #loader {
+    transition: none;
+  }
+
+  #hud.sprinting #crosshair,
+  #hud.airborne #crosshair,
+  #hud.sprinting #minimap-wrap,
+  #hud.sprinting .mm-ring,
+  #hud.sprinting #speed {
+    transition: none;
   }
 }

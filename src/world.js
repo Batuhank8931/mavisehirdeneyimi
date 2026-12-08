@@ -18,6 +18,8 @@ import { createFacadeMaterials } from './textures.js'
 import { createApartmentBlock } from './models/ApartmentBlockModel.js'
 import { createVilla } from './models/VillaModel.js'
 import { createCenterPark } from './models/CenterPark.js'
+import { createCoastalSky, createHorizonBackdrop } from './models/HorizonBackdrop.js'
+import { buildLandscaping, buildParkedCars } from './props.js'
 import {
   STAGE1_BOUNDS,
   CENTER_PARK,
@@ -34,6 +36,21 @@ const PALETTE = {
   asphaltWide: 0x2e3136,
   walk: 0x9a9a92,
   walkYaya: 0xa8a49a
+}
+
+/**
+ * Ege kıyısı (İzmir Mavişehir) geç öğleden sonra atmosferi.
+ * Sis rengi ufuk dekorunun tonuyla uyumlu seçilir; `FogExp2` yoğunluğu
+ * haritanın kenarlarını ufka yumuşakça karıştıracak kadar düşüktür.
+ */
+const ATMOSPHERE = {
+  haze: 0xc9d2d8,
+  fogDensity: 0.00052,
+  sunColor: 0xffe3bd,
+  sunDir: new THREE.Vector3(-0.62, 0.42, -0.66).normalize(),
+  hemiSky: 0xa8c6e4,
+  hemiGround: 0x6b6353,
+  hemiIntensity: 1.28
 }
 
 /** Anizotropi — renderer'dan gelir. */
@@ -154,48 +171,6 @@ function makeMesh(positions, indices, material, name) {
 /* ---------------------------------------------------------------- gökyüzü */
 const SKY_RADIUS = 2600
 
-function createSky() {
-  const geo = new THREE.SphereGeometry(SKY_RADIUS, 32, 20)
-  const mat = new THREE.ShaderMaterial({
-    side: THREE.BackSide,
-    depthWrite: false,
-    uniforms: {
-      topColor: { value: new THREE.Color(0x5f86ad) },
-      midColor: { value: new THREE.Color(0xa8bccd) },
-      bottomColor: { value: new THREE.Color(0xd8d3c4) },
-      offset: { value: 260.0 },
-      exponent: { value: 0.85 }
-    },
-    vertexShader: /* glsl */ `
-      varying vec3 vWorldPosition;
-      void main() {
-        vec4 wp = modelMatrix * vec4(position, 1.0);
-        vWorldPosition = wp.xyz;
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-      }
-    `,
-    fragmentShader: /* glsl */ `
-      uniform vec3 topColor;
-      uniform vec3 midColor;
-      uniform vec3 bottomColor;
-      uniform float offset;
-      uniform float exponent;
-      varying vec3 vWorldPosition;
-      void main() {
-        float h = normalize(vWorldPosition + vec3(0.0, offset, 0.0)).y;
-        float t = pow(max(h, 0.0), exponent);
-        vec3 col = mix(bottomColor, midColor, smoothstep(0.0, 0.32, t));
-        col = mix(col, topColor, smoothstep(0.32, 0.95, t));
-        gl_FragColor = vec4(col, 1.0);
-      }
-    `
-  })
-  const sky = new THREE.Mesh(geo, mat)
-  sky.name = 'sky'
-  sky.frustumCulled = false
-  return sky
-}
-
 /* ------------------------------------------------------------------ DÜNYA */
 /**
 - @param {THREE.Scene} scene
@@ -226,15 +201,26 @@ export function buildWorld(scene, map) {
   }
 
   /* ---- gökyüzü + sis + ışıklar ---- */
-  const sky = createSky()
+  const sky = createCoastalSky({ radius: SKY_RADIUS })
   scene.add(sky)
-  scene.fog = new THREE.Fog(PALETTE.haze, 320, 1750)
-  scene.background = new THREE.Color(PALETTE.haze)
 
-  scene.add(new THREE.HemisphereLight(0xbcd0e4, 0x5d5b4e, 1.15))
+  // Sis: haritanın kenarları ufuk dekoruna yumuşakça karışsın.
+  scene.fog = new THREE.FogExp2(ATMOSPHERE.haze, ATMOSPHERE.fogDensity)
+  scene.background = new THREE.Color(ATMOSPHERE.haze)
 
-  const sun = new THREE.DirectionalLight(0xfff0d8, 2.0)
-  sun.position.set(centerX - 420, 520, centerZ - 360)
+  // Ortam dolgusu: gökyüzünden gelen soğuk mavi + zeminden sıcak yansıma.
+  scene.add(
+    new THREE.HemisphereLight(ATMOSPHERE.hemiSky, ATMOSPHERE.hemiGround, ATMOSPHERE.hemiIntensity)
+  )
+
+  // Ana güneş: geç öğleden sonra, batı-kuzeybatıdan sıcak ışık.
+  const sunDistance = Math.max(spanX, spanZ) * 1.15
+  const sun = new THREE.DirectionalLight(ATMOSPHERE.sunColor, 2.35)
+  sun.position.set(
+    centerX + ATMOSPHERE.sunDir.x * sunDistance,
+    ATMOSPHERE.sunDir.y * sunDistance,
+    centerZ + ATMOSPHERE.sunDir.z * sunDistance
+  )
   sun.target.position.set(centerX, 0, centerZ)
   sun.castShadow = true
   const sc = sun.shadow.camera
@@ -244,16 +230,25 @@ export function buildWorld(scene, map) {
   sc.top = half
   sc.bottom = -half
   sc.near = 1
-  sc.far = 2400
+  sc.far = sunDistance * 3
   sun.shadow.mapSize.set(2048, 2048)
-  sun.shadow.bias = -0.0008
-  sun.shadow.normalBias = 0.6
+  sun.shadow.bias = -0.0006
+  sun.shadow.normalBias = 0.45
   scene.add(sun)
   scene.add(sun.target)
 
-  const fill = new THREE.DirectionalLight(0x9fb4c9, 0.35)
-  fill.position.set(centerX + 380, 260, centerZ + 420)
+  // Karşı yönden serin dolgu: gölgelerin ölü siyaha düşmesini engeller.
+  const fill = new THREE.DirectionalLight(0x9fb4c9, 0.32)
+  fill.position.set(
+    centerX - ATMOSPHERE.sunDir.x * 380,
+    240,
+    centerZ - ATMOSPHERE.sunDir.z * 380
+  )
   scene.add(fill)
+
+  /* ---- uzak ufuk dekoru: deniz + dağ siluetleri + uzak şehir ---- */
+  const backdrop = createHorizonBackdrop({ bounds, seaLevel: -0.9, seed: 1337 })
+  scene.add(backdrop)
 
   /* ---- zemin ---- */
   const groundGeo = new THREE.PlaneGeometry(spanX + 260, spanZ + 260)
@@ -308,6 +303,20 @@ export function buildWorld(scene, map) {
   const walkGroups = { pos: [], idx: [] }
   const roadClassWidth = { bulvar: 14, site: 7.5, yaya: 3 }
 
+  /**
+   * Bitkilendirme ve park cepleri için kaydedilen yol parçaları.
+   * `props.js` bu listeyi kullanarak kaldırım dışına ağaç diker.
+   * @type {Array<{x1:number,z1:number,x2:number,z2:number,width:number,walkW:number,kind:string}>}
+   */
+  const roadSegments = []
+  const recordSegment = (x1, z1, x2, z2, width, walkW, kind) => {
+    roadSegments.push({ x1, z1, x2, z2, width, walkW, kind })
+  }
+
+  /** Ortam trafiği için kapalı güzergâh (blok çevresi halkası). */
+  let trafficRoute = null
+  let trafficRouteMeta = null
+
   const addSiteRoadSegment = (
     x1,
     z1,
@@ -316,12 +325,15 @@ export function buildWorld(scene, map) {
     width = 7.5,
     withWalk = true,
     trimWalkStart = 0,
-    trimWalkEnd = 0
+    trimWalkEnd = 0,
+    kind = 'site'
   ) => {
     const dx = x2 - x1
     const dz = z2 - z1
     const len = Math.hypot(dx, dz)
     if (len < 0.5) return
+
+    recordSegment(x1, z1, x2, z2, width, withWalk ? 2.0 : 0, kind)
 
     const half = width / 2
     pushRibbon(
@@ -390,6 +402,16 @@ export function buildWorld(scene, map) {
     const half = width / 2
 
     pushRibbon(line, half, 0.02, roadGroups[cls].pos, roadGroups[cls].idx)
+
+    // Bitkilendirme için merkez çizgisini parçalara bölerek kaydet.
+    {
+      const walkW = cls !== 'yaya' && width >= 5 ? 2.4 : 0
+      for (let i = 0; i < line.length - 1; i++) {
+        const [ax, az] = line[i]
+        const [bx, bz] = line[i + 1]
+        recordSegment(ax, az, bx, bz, width, walkW, cls)
+      }
+    }
 
     if (cls !== 'yaya' && width >= 5) {
       const walkW = 2.4
@@ -511,6 +533,31 @@ export function buildWorld(scene, map) {
         addSiteRoadSegment(upper.xRight, upper.zSouth, lower.xRight, lower.zNorth, edgeRoadW, true)
       }
     }
+
+    /* ═══════════════════════════════════════════════════════════════════════
+       ORTAM TRAFİĞİ GÜZERGÂHI
+       Blok çevresindeki GERÇEK kenar yollarından oluşan kapalı halka.
+       (Yeni yol üretilmez — yalnızca mevcut yolların koordinatları kullanılır.)
+       ═══════════════════════════════════════════════════════════════════════ */
+    if (rowBoundsList.length >= 2) {
+      const first = rowBoundsList[0]
+      const last = rowBoundsList[rowBoundsList.length - 1]
+      const ringWest = (first.xLeft + last.xLeft) / 2
+      const ringEast = (first.xRight + last.xRight) / 2
+      trafficRoute = [
+        [ringWest, first.zNorth],
+        [ringEast, first.zNorth],
+        [ringEast, last.zSouth],
+        [ringWest, last.zSouth]
+      ]
+      trafficRouteMeta = {
+        width: mainRoadW,
+        laneOffset: 2.1,
+        length: Math.round(
+          2 * (ringEast - ringWest + (last.zSouth - first.zNorth))
+        )
+      }
+    }
   }
 
   /* ---- VİLLA ARASI SİMETRİK BAKLAVA & GEÇİŞ YAYA YOLLARI ---- */
@@ -526,9 +573,12 @@ export function buildWorld(scene, map) {
 
   for (const w of wingLines) {
     pushRibbon([[w.x0 - 8, midZ], [w.xEnd + 8, midZ]], 0.85, 0.03, roadGroups.yaya.pos, roadGroups.yaya.idx)
+    // Bitkilendirme için kaydet (yarım genişlik 0.85 → tam genişlik 1.7)
+    recordSegment(w.x0 - 8, midZ, w.xEnd + 8, midZ, 1.7, 0, 'yaya')
 
     for (const cx of [w.x0, w.xW1, w.xMid, w.xW2, w.xEnd]) {
       pushRibbon([[cx, -162], [cx, -79]], 0.90, 0.03, roadGroups.yaya.pos, roadGroups.yaya.idx)
+      recordSegment(cx, -162, cx, -79, 1.8, 0, 'yaya')
     }
 
     pushRibbon(
@@ -544,6 +594,10 @@ export function buildWorld(scene, map) {
       roadGroups.yaya.pos,
       roadGroups.yaya.idx
     )
+    recordSegment(w.x0 + armOffset, midZ, w.xW1, topDiamondZ, 1.6, 0, 'yaya')
+    recordSegment(w.xW1, topDiamondZ, w.xMid - armOffset, midZ, 1.6, 0, 'yaya')
+    recordSegment(w.xMid - armOffset, midZ, w.xW1, botDiamondZ, 1.6, 0, 'yaya')
+    recordSegment(w.xW1, botDiamondZ, w.x0 + armOffset, midZ, 1.6, 0, 'yaya')
 
     pushRibbon(
       [
@@ -558,6 +612,10 @@ export function buildWorld(scene, map) {
       roadGroups.yaya.pos,
       roadGroups.yaya.idx
     )
+    recordSegment(w.xMid + armOffset, midZ, w.xW2, topDiamondZ, 1.6, 0, 'yaya')
+    recordSegment(w.xW2, topDiamondZ, w.xEnd - armOffset, midZ, 1.6, 0, 'yaya')
+    recordSegment(w.xEnd - armOffset, midZ, w.xW2, botDiamondZ, 1.6, 0, 'yaya')
+    recordSegment(w.xW2, botDiamondZ, w.xMid + armOffset, midZ, 1.6, 0, 'yaya')
   }
 
   const roadMats = {
@@ -775,19 +833,179 @@ export function buildWorld(scene, map) {
     `${drawGroups} birleşik çizim grubu`
   )
 
+  /* ═══════════════════════════════════════════════════════════════════════
+     ÇEVRE PROPLARI — BİTKİLENDİRME + PARK ETMİŞ ARAÇLAR (props.js)
+     Bina/yol yerleşimi bittikten sonra çalışır: mevcut çarpışma kutularını
+     okur, yeni katı propların kutularını aynı listeye ekler.
+     ═══════════════════════════════════════════════════════════════════════ */
+
+  // Ağaçların dikilmemesi gereken alanlar: villa parselleri (ön otopark + ev +
+  // arka bahçe) ve merkez park yapıları. Yol kenarına dikim ayrıca kaldırım
+  // dışına ofsetlenir, bu yüzden yolları ayrıca yasaklamak gerekmez.
+  const keepClear = []
+  const parcelDepthFront = 5.4
+  const parcelDepthBack = 4.8
+  for (const v of stageVillas) {
+    const isQuarter = Math.abs(Math.sin(v.rot || 0)) > 0.5
+    const pw = isQuarter ? v.d : v.w
+    const pd = isQuarter ? v.w : v.d
+    keepClear.push({
+      minX: v.x - pw / 2,
+      maxX: v.x + pw / 2,
+      minZ: v.z - pd / 2 - parcelDepthBack,
+      maxZ: v.z + pd / 2 + parcelDepthFront
+    })
+  }
+  // Orta park: havuz ve çevresindeki meydan korunur; oyun grupları, banklar ve
+  // yürüyüş aksları zaten `colliders` içinde olduğu için ağaçlar onlardan
+  // otomatik olarak kaçınır. Böylece parkın çim alanları da ağaçlanabilir.
+  const poolClear = cp.pool?.r ? cp.pool.r + 5.0 : 11.0
+  keepClear.push({
+    minX: cp.cx - poolClear,
+    maxX: cp.cx + poolClear,
+    minZ: cp.cz - poolClear,
+    maxZ: cp.cz + poolClear
+  })
+  // Yürüyüş aksları (artı şeklindeki ana yollar) ağaçlardan muaf tutulur.
+  const axisHalf = 3.4
+  keepClear.push({
+    minX: cp.cx - axisHalf,
+    maxX: cp.cx + axisHalf,
+    minZ: cp.cz - cp.d / 2,
+    maxZ: cp.cz + cp.d / 2
+  })
+  keepClear.push({
+    minX: cp.cx - cp.w / 2,
+    maxX: cp.cx + cp.w / 2,
+    minZ: cp.cz - axisHalf,
+    maxZ: cp.cz + axisHalf
+  })
+
+  const landscaping = buildLandscaping({
+    roadSegments,
+    parks: [
+      // Orta parkın çim alanı map.parks içinde gelmiyor (CenterPark.js üretir),
+      // bu yüzden elle poligon olarak eklenir → hem ağaçlanır hem mini-haritada
+      // yeşil görünür.
+      {
+        kind: 'park',
+        polygon: [
+          [cp.cx - cp.w / 2, cp.cz - cp.d / 2],
+          [cp.cx + cp.w / 2, cp.cz - cp.d / 2],
+          [cp.cx + cp.w / 2, cp.cz + cp.d / 2],
+          [cp.cx - cp.w / 2, cp.cz + cp.d / 2]
+        ]
+      },
+      ...(map.parks || []).filter((p) => p.polygon && ringInStage(p.polygon))
+    ],
+    villas: stageVillas,
+    keepClear,
+    colliders,
+    bounds,
+    trafficRoute:
+      trafficRoute && trafficRouteMeta
+        ? { route: trafficRoute, ...trafficRouteMeta }
+        : null,
+    seed: 909
+  })
+  scene.add(landscaping.group)
+
+  /** Mini-harita için yeşil alan dikdörtgenleri (poligonsuz parklar dahil). */
+  const parkZones = [
+    { x: cp.cx, z: cp.cz, w: cp.w, d: cp.d }
+  ]
+
+  /* --- park etmiş araçlar: villa ön otoparkları + yol kenarı cepler --- */
+  const parkingBays = []
+  for (const seg of roadSegments) {
+    if (seg.kind !== 'bulvar' && seg.kind !== 'site') continue
+    const dx = seg.x2 - seg.x1
+    const dz = seg.z2 - seg.z1
+    const len = Math.hypot(dx, dz)
+    if (len < 40) continue
+    const ux = dx / len
+    const uz = dz / len
+    // Yol eksenine paralel park: kaldırımın hemen dışında, 12 m aralıkla
+    const off = seg.width / 2 + (seg.walkW || 0) + 1.35
+    for (let d = 14; d < len - 14; d += 12.5) {
+      const bay = {
+        x: seg.x1 + ux * d - uz * off,
+        z: seg.z1 + uz * d + ux * off,
+        rot: Math.atan2(ux, uz)
+      }
+      // Villa parsellerine ve mevcut katı nesnelere girmesin
+      if (
+        bay.x < bounds.xmin + 4 ||
+        bay.x > bounds.xmax - 4 ||
+        bay.z < bounds.zmin + 4 ||
+        bay.z > bounds.zmax - 4
+      ) {
+        continue
+      }
+      const inParcel = keepClear.some(
+        (k) => bay.x > k.minX && bay.x < k.maxX && bay.z > k.minZ && bay.z < k.maxZ
+      )
+      if (inParcel) continue
+      // Park cebi başka bir yolun sürüş şeridine girmesin
+      const onOtherRoad = roadSegments.some((o) => {
+        if (o === seg) return false
+        if (o.kind === 'yaya') return false
+        const ox1 = o.x1
+        const oz1 = o.z1
+        const odx = o.x2 - ox1
+        const odz = o.z2 - oz1
+        const olen2 = odx * odx + odz * odz
+        if (olen2 < 1) return false
+        let t = ((bay.x - ox1) * odx + (bay.z - oz1) * odz) / olen2
+        t = t < 0 ? 0 : t > 1 ? 1 : t
+        const d = Math.hypot(bay.x - (ox1 + odx * t), bay.z - (oz1 + odz * t))
+        return d < o.width / 2 + (o.walkW || 0) + 2.4
+      })
+      if (onOtherRoad) continue
+      parkingBays.push(bay)
+    }
+  }
+
+  const parked = buildParkedCars({
+    villas: stageVillas,
+    parkingBays,
+    colliders,
+    seed: 404
+  })
+  scene.add(parked.group)
+
+  console.info(
+    `[Çevre] ${landscaping.stats.trees} ağaç · ` +
+      `${landscaping.stats.drawMeshes} bitki çizim grubu · ` +
+      `${parked.stats.cars} park etmiş araç (${parked.stats.drawMeshes} çizim) · ` +
+      `toplam ${colliders.length} çarpışma kutusu`
+  )
+
   return {
     bounds,
     center: { x: centerX, z: centerZ },
     colliders,
     buildings: buildingsMesh,
     sky,
+    backdrop,
     drawGroups,
+    // katman referansları (main.js / minimap.js kullanır)
+    roadSegments,
+    trees: landscaping.trees,
+    parkZones,
+    parkedCars: parked.cars,
+    trafficRoute:
+      trafficRoute && trafficRouteMeta
+        ? { route: trafficRoute, ...trafficRouteMeta }
+        : null,
     counts: {
       buildings: buildingsMesh.length,
       blocks: placedBlocks,
       villas: placedVillas,
       roads: (map.roads || []).length,
-      parks: (map.parks || []).length
+      parks: (map.parks || []).length,
+      trees: landscaping.stats.trees,
+      parkedCars: parked.stats.cars
     }
   }
 }

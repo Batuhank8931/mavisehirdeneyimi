@@ -7,6 +7,12 @@
  *
  * Animasyon: yürüme/koşma hızına bağlı sinüs tabanlı kol-bacak sallanması,
  * zıplarken bacakların toplanması, dururken nefes alma.
+ *
+ * "Game feel" notları:
+ * - Hızlanma ve yavaşlama AYRI zaman sabitleriyle, üstel sönümlemeyle
+ *   (1 - exp(-rate * dt)) yapılır → kare hızından bağımsız, ağırlıklı duruş.
+ * - Kamera için dışa açılan yeni değerler: sprintFactor (0..1), speed01 (0..1),
+ *   gaitPhase (=== phase). Kamera FOV genişlemesi ve head-bob bunları kullanır.
  */
 
 import * as THREE from 'three'
@@ -20,6 +26,21 @@ const HAIR = 0x2a1f19
 
 const TORSO_H = 0.62
 const HEAD_R = 0.115
+
+// --- hareket "hissi" sabitleri ---
+const MAX_DT = 0.1          // dt sıçramalarına karşı iç sınır (saniye)
+const WALK = 6.6            // yürüme (m/s)   — kullanıcı isteğiyle yüksek kalsın
+const RUN = 12.5            // koşma  (m/s)
+const ACCEL_RATE = 26       // hızlanma zaman sabiti (1/s) — çabuk
+const DECEL_RATE = 12       // yavaşlama zaman sabiti (1/s) — biraz daha ağır
+const AIR_RATE = 4.5        // havada kontrol
+const TURN_RATE = 12        // karakterin dönüş hızı
+const GAIT_RAMP = 10        // yürüyüş genliğinin açılma hızı
+const GAIT_REST = 7         // dururken yürüyüş genliğinin sönme hızı
+const GRAVITY = -24
+const JUMP_V = 8.4
+const PELVIS_Y = 0.92       // pelvis dinlenme yüksekliği (görsel) — çarpışmayı etkilemez
+const LAND_CROUCH = 0.06    // inişte pelvis çökmesi (m, sadece görsel)
 
 export class Player {
   constructor() {
@@ -36,6 +57,16 @@ export class Player {
     // animasyon durumu
     this.phase = 0
     this.speedFactor = 0
+    this.speed01 = 0        // hız hissi: 0..1 (RUN'a göre normalize, yumuşatılmış)
+    this.sprintFactor = 0   // 0..1 koşu karışımı (kamera FOV'u bununla genişler)
+
+    // yatay hız her zaman var olsun (main.js doğrudan okuyor/yazıyor)
+    this.hVel = { x: 0, z: 0 }
+
+    // iç durum (dışa açık değil)
+    this._gaitAmp = 0        // yürüyüş genliği 0..1 — dururken yumuşakça söner
+    this._airLean = 0        // havada öne yatma miktarı 0..1
+    this._landCrouch = 0     // iniş çökmesi (m) — sadece pelvis'i etkiler
 
     this._build()
   }
@@ -54,7 +85,7 @@ export class Player {
 
     // ---- pelvis (kalça) ----
     this.pelvis = new THREE.Group()
-    this.pelvis.position.y = 0.92
+    this.pelvis.position.y = PELVIS_Y
     this.root.add(this.pelvis)
 
     const hips = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.2, 0.22), pantsMat)
@@ -191,11 +222,10 @@ export class Player {
    * @param {number} yaw  kameranın yatay açısı — hareket bu yöne göre
    */
   update(dt, axis, running, jump, yaw) {
-    // Hız ayarları — kullanıcı isteğiyle artırıldı (akıcı, hızlı hareket).
-    const WALK = 6.6      // yürüme (m/s)  — önceki 4.2
-    const RUN = 12.5      // koşma  (m/s)  — önceki 8.6
-    const ACCEL = 22      // yer ivmesi    — önceki 14 (daha çabuk hızlanır)
-    const AIR_ACCEL = 4   // havada kontrol
+    // dt'yi içeride sınırla: sekmeden dönüş / takılma sonrası büyük dt
+    // fiziği ve animasyonu patlatmasın. Geçersiz dt → 0 (hiç ilerleme yok).
+    const d = Number.isFinite(dt) && dt > 0 ? Math.min(dt, MAX_DT) : 0
+
     const target = running ? RUN : WALK
 
     // Girdiyi sayısallaştır: eksik/geçersiz alan NaN'ı tüm fiziğe yaymasın.
@@ -217,54 +247,86 @@ export class Player {
       moveX /= l
       moveZ /= l
 
-      // karakter girdi yönüne döner (yumuşak)
+      // karakter girdi yönüne döner (yumuşak, kare hızından bağımsız)
       const wanted = Math.atan2(moveX, moveZ)
       let diff = wanted - this.facing
       while (diff > Math.PI) diff -= Math.PI * 2
       while (diff < -Math.PI) diff += Math.PI * 2
-      this.facing += diff * Math.min(1, dt * 12)
+      this.facing += diff * (1 - Math.exp(-TURN_RATE * d))
     }
 
-    // --- yatay hız (yumuşak ivme) ---
-    const accel = this.onGround ? ACCEL : AIR_ACCEL
+    // --- yatay hız: hızlanma ve yavaşlama AYRI zaman sabitleri ---
+    // Girdi varsa çabuk hızlan (yön değiştirmek de bu sayede çevik kalır);
+    // girdi yoksa daha yavaş sön → duruşlar ağırlıklı ama sallanmasız.
     this.hVel = this.hVel || { x: 0, z: 0 }
     const wantX = moveX * target
     const wantZ = moveZ * target
-    this.hVel.x += (wantX - this.hVel.x) * Math.min(1, dt * accel)
-    this.hVel.z += (wantZ - this.hVel.z) * Math.min(1, dt * accel)
+    const rate = this.onGround ? (hasInput ? ACCEL_RATE : DECEL_RATE) : AIR_RATE
+    const kMove = 1 - Math.exp(-rate * d)
+    this.hVel.x += (wantX - this.hVel.x) * kMove
+    this.hVel.z += (wantZ - this.hVel.z) * kMove
     if (Math.abs(this.hVel.x) < 0.01) this.hVel.x = 0
     if (Math.abs(this.hVel.z) < 0.01) this.hVel.z = 0
 
     // --- zıplama / yerçekimi ---
-    const GRAVITY = -24
     if (jump && this.onGround) {
-      this.velocityY = 8.4
+      this.velocityY = JUMP_V
       this.onGround = false
     }
-    this.velocityY += GRAVITY * dt
-    this.root.position.y += this.velocityY * dt
+    this.velocityY += GRAVITY * d
+    this.root.position.y += this.velocityY * d
 
     if (this.root.position.y <= 0) {
+      const fallSpeed = -this.velocityY // aşağı yönde pozitif
       this.root.position.y = 0
       this.velocityY = 0
       this.onGround = true
+      // iniş darbesi: sadece GÖRSEL pelvis çökmesi (root.position.y'ye dokunmaz)
+      if (fallSpeed > 3) {
+        const impact = Math.min(1, (fallSpeed - 3) / 9)
+        this._landCrouch = Math.min(LAND_CROUCH * 1.2, this._landCrouch + LAND_CROUCH * impact)
+      }
     }
 
-    // --- animasyon ---
+    // --- hisse ait yumuşatmalar ---
     const horizSpeed = Math.hypot(this.hVel.x, this.hVel.z)
     const norm = Math.min(1, horizSpeed / RUN)
-    this.speedFactor += (norm - this.speedFactor) * Math.min(1, dt * 9)
 
+    // speedFactor eski API: korunuyor (0..1 yumuşatılmış hız)
+    this.speedFactor += (norm - this.speedFactor) * (1 - Math.exp(-9 * d))
+    if (!Number.isFinite(this.speedFactor)) this.speedFactor = 0
+    this.speed01 = this.speedFactor
+
+    // koşu karışımı: gerçekten koşuyor VE hareket ediyorsak 1'e çek
+    const sprinting = !!running && horizSpeed > WALK * 0.55
+    const sprintRate = sprinting ? 7 : 9
+    this.sprintFactor += ((sprinting ? 1 : 0) - this.sprintFactor) * (1 - Math.exp(-sprintRate * d))
+    this.sprintFactor = Math.min(1, Math.max(0, this.sprintFactor))
+
+    // havada hafif öne yatma (ucuz: sadece gövde açısı)
+    const airTarget = this.onGround ? 0 : norm
+    this._airLean += (airTarget - this._airLean) * (1 - Math.exp(-6 * d))
+
+    // iniş çökmesini geri al
+    this._landCrouch *= Math.exp(-8 * d)
+    if (this._landCrouch < 1e-4) this._landCrouch = 0
+
+    // --- yürüyüş fazı ---
     if (this.onGround && horizSpeed > 0.15) {
       // adım frekansı: yürümede ~1.6 Hz, koşmada ~2.8 Hz
       const stride = 7.0 + norm * 6.0
-      this.phase += dt * stride
+      this.phase += d * stride
+      this._gaitAmp += (1 - this._gaitAmp) * (1 - Math.exp(-GAIT_RAMP * d))
     } else {
-      // dururken faza yaklaş, sıfırla
+      // dururken: faz en yakın dinlenme açısına YUMUŞAKÇA çekilir (ani sıçrama yok)
+      // ve yürüyüş genliği söner → poz sıfıra doğru akıcı biçimde iner.
       const t = ((this.phase % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2)
       const snap = t > Math.PI ? Math.PI * 2 : 0
-      this.phase += (snap - t) * Math.min(1, dt * 8)
+      this.phase += (snap - t) * (1 - Math.exp(-6 * d))
+      this._gaitAmp += (0 - this._gaitAmp) * (1 - Math.exp(-GAIT_REST * d))
     }
+    if (!Number.isFinite(this.phase)) this.phase = 0
+    if (!Number.isFinite(this._gaitAmp)) this._gaitAmp = 0
 
     this._animate(norm)
   }
@@ -272,24 +334,32 @@ export class Player {
   _animate(norm) {
     const s = Math.sin(this.phase)
     const c = Math.cos(this.phase)
+    const g = this._gaitAmp          // 0..1 — dururken yumuşak sönüm
+    const sp = this.sprintFactor     // 0..1 — koşu karışımı
 
-    // genlikler: yürümede ölçülü, koşmada geniş
-    const legAmp = 0.28 + norm * 0.62
-    const armAmp = 0.22 + norm * 0.55
-    const kneeAmp = 0.35 + norm * 0.75
+    // genlikler: yürümede ölçülü, koşmada geniş (g ile dinlenmeye iner)
+    const legAmp = (0.28 + norm * 0.62) * g
+    const armAmp = (0.22 + norm * 0.58) * g
+    const kneeAmp = (0.35 + norm * 0.75) * g
 
     if (!this.onGround) {
-      // havada: bacaklar toplanır, kollar yukarı
+      // havada: bacaklar toplanır, kollar yukarı + hafif öne yatma
       const t = Math.min(1, Math.abs(this.velocityY) / 8)
-      this.legs.L.hip.rotation.x = -0.55 - t * 0.2
-      this.legs.R.hip.rotation.x = -0.3
+      const lean = this._airLean
+      this.legs.L.hip.rotation.x = -0.55 - t * 0.2 - lean * 0.12
+      this.legs.R.hip.rotation.x = -0.3 - t * 0.06
       this.legs.L.knee.rotation.x = 0.95
       this.legs.R.knee.rotation.x = 0.55
       this.arms.L.shoulder.rotation.x = -1.15
       this.arms.R.shoulder.rotation.x = -1.15
       this.arms.L.elbow.rotation.x = -0.5
       this.arms.R.elbow.rotation.x = -0.5
-      this.torso.rotation.x = 0.12
+      this.torso.rotation.x = 0.12 + lean * 0.14
+      this.torso.rotation.y = 0
+      this.torso.position.y = 0.08
+      this.pelvis.position.x = 0
+      this.pelvis.position.y = PELVIS_Y - this._landCrouch
+      this.root.rotation.y = this.facing
       return
     }
 
@@ -306,13 +376,17 @@ export class Player {
     // ---- kollar (bacaklara zıt) ----
     this.arms.L.shoulder.rotation.x = -s * armAmp
     this.arms.R.shoulder.rotation.x = s * armAmp
-    this.arms.L.elbow.rotation.x = -(0.25 + Math.max(0, -s) * 0.55 * (0.4 + norm))
-    this.arms.R.elbow.rotation.x = -(0.25 + Math.max(0, s) * 0.55 * (0.4 + norm))
+    // dinlenmede dirsek hafif bükülü kalır (0.25), salınım g ile söner
+    this.arms.L.elbow.rotation.x = -(0.25 + Math.max(0, -s) * 0.55 * (0.4 + norm) * g)
+    this.arms.R.elbow.rotation.x = -(0.25 + Math.max(0, s) * 0.55 * (0.4 + norm) * g)
 
-    // ---- gövde salınımı ----
-    this.torso.rotation.x = 0.04 + norm * 0.18
-    this.torso.rotation.y = -s * 0.07 * (0.3 + norm)
-    this.pelvis.position.x = c * 0.014 * (0.4 + norm)
+    // ---- gövde salınımı + koşu eğimi ----
+    this.torso.rotation.x = 0.035 + norm * 0.2 + sp * 0.035
+    this.torso.rotation.y = -s * 0.07 * (0.3 + norm) * g
+    this.pelvis.position.x = c * 0.014 * (0.4 + norm) * g
+
+    // iniş çökmesi — SADECE pelvis'in görsel yüksekliği (çarpışma etkilenmez)
+    this.pelvis.position.y = PELVIS_Y - this._landCrouch
 
     // nefes (dururken)
     if (norm < 0.05) {
@@ -325,6 +399,18 @@ export class Player {
 
     // karakterin yönü
     this.root.rotation.y = this.facing
+  }
+
+  /**
+   * Yürüyüş fazı — kameradaki head-bob bu değere kilitlenir.
+   * `phase` ile aynı değeri paylaşır (iki isim de çalışır).
+   */
+  get gaitPhase() {
+    return this.phase
+  }
+
+  set gaitPhase(v) {
+    if (Number.isFinite(v)) this.phase = v
   }
 
   get horizontalSpeed() {

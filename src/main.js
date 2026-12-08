@@ -11,6 +11,7 @@ import { Player } from './player.js'
 import { ShoulderCamera } from './camera.js'
 import { Minimap } from './minimap.js'
 import { buildWorld, setMaxAnisotropy } from './world.js'
+import { createTraffic } from './traffic.js'
 
 const MAP_URL = './data/mavisehir_map_streets.json'
 
@@ -52,11 +53,30 @@ const camera = new THREE.PerspectiveCamera(
 let world = null
 let collider = null
 let player = null
+let traffic = null
 const shoulderCam = new ShoulderCamera(camera)
 const input = new Input(canvas)
 let minimap = null
 let running = false
 let lastTime = performance.now()
+
+/** Kameranın "hissiyat" verisi — head-bob ve sprint FOV için. */
+const feel = { speed01: 0, sprintFactor: 0, gaitPhase: 0, onGround: true }
+
+/** HUD durum sınıflarını yalnızca değiştiğinde yaz (DOM churn yok). */
+const hudState = { sprinting: null, airborne: null }
+function syncHudState() {
+  const sprinting = (feel.sprintFactor ?? 0) > 0.35
+  const airborne = !player.onGround
+  if (sprinting !== hudState.sprinting) {
+    hudState.sprinting = sprinting
+    hud.classList.toggle('sprinting', sprinting)
+  }
+  if (airborne !== hudState.airborne) {
+    hudState.airborne = airborne
+    hud.classList.toggle('airborne', airborne)
+  }
+}
 
 /* ----------------------------------------------- kuşbakışı (M tuşu) durumu */
 let overviewMode = false
@@ -93,6 +113,11 @@ const diag = {
   triangles: null,
   fps: null,
   minimapDrawn: false,
+  trees: 0,
+  parkedCars: 0,
+  trafficCars: 0,
+  /** Görsel doğrulama/ekran görüntüsü için kamerayı dondurur. */
+  _freezeCamera: false,
   _simulation: null,
   _player: null,
   _cam: null,
@@ -101,6 +126,7 @@ const diag = {
   _scene: null,
   _renderer: null,
   _camera: null,
+  _traffic: null,
   _THREE: THREE,
 
   simulate(axis, ms) {
@@ -150,6 +176,23 @@ function boot() {
           player.root.rotation.y = player.facing
           scene.add(player.root)
 
+          /* --- ortam trafiği: mevcut ana yol halkasında dolaşan araçlar --- */
+          if (world.trafficRoute) {
+            traffic = createTraffic({
+              route: world.trafficRoute.route,
+              laneOffset: world.trafficRoute.laneOffset ?? 2.1,
+              count: 10,
+              seed: 2024,
+              speed: 8.5
+            })
+            scene.add(traffic.group)
+            console.info(
+              `[Trafik] ${traffic.stats.cars} araç · ` +
+                `halka ${traffic.stats.routeLength} m · ` +
+                `${traffic.stats.drawMeshes} çizim meshi`
+            )
+          }
+
           minimap = new Minimap(document.getElementById('minimap'), world, map)
 
           shoulderCam.yaw = 0
@@ -166,6 +209,10 @@ function boot() {
           diag._scene = scene
           diag._renderer = renderer
           diag._camera = camera
+          diag._traffic = traffic
+          diag.trees = world.counts?.trees ?? 0
+          diag.parkedCars = world.counts?.parkedCars ?? 0
+          diag.trafficCars = traffic ? traffic.stats.cars : 0
           diag.buildings = world.buildings.length
           diag.roads = (map.roads || []).length
           diag.parks = (map.parks || []).length
@@ -273,7 +320,6 @@ function onResize() {
   renderer.setSize(w, h)
 }
 window.addEventListener('resize', onResize)
-
 /* -------------------------------------------------------------- ana döngü */
 let fpsAccum = 0
 let fpsFrames = 0
@@ -357,10 +403,24 @@ function animate(now) {
     player.pos.x = moved.x
     player.pos.z = moved.z
 
-    shoulderCam.update(dt, player.root.position, collider)
+    // Kameraya hissiyat verisi: head-bob + sprint FOV genişlemesi
+    feel.speed01 = player.speed01 ?? 0
+    feel.sprintFactor = player.sprintFactor ?? 0
+    feel.gaitPhase = player.phase ?? 0
+    feel.onGround = player.onGround
+
+    if (!diag._freezeCamera) {
+      shoulderCam.update(dt, player.root.position, collider, feel)
+    }
+  }
+
+  /* --- ortam trafiği (normal ve kuşbakışı modda birlikte akar) --- */
+  if (traffic) {
+    traffic.update(dt, player ? player.root.position : null)
   }
 
   if (world.sky) world.sky.position.copy(camera.position)
+  syncHudState()
 
   /* --- mini-map --- */
   if (minimap) {

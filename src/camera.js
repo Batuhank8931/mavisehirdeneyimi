@@ -8,11 +8,25 @@
  *   Böylece düşük FPS'te bile kamera ıraksamaz.
  * • Tekerlek ile zoom (mesafe + hafif FOV)
  * • Bina çarpışmasında kamera duvara yaklaşır
+ * • "Game feel": yürüyüş fazına kilitli head-bob (dikey sekme + yatay salınım +
+ *   çok küçük roll) ve koşarken ek FOV genişlemesi. Bob, son konuma EKLENİR ve
+ *   roll lookAt'ten SONRA uygulanır; böylece lookAt davranışı bozulmaz.
  */
 
 import * as THREE from 'three'
 
 const UP = new THREE.Vector3(0, 1, 0)
+
+/** 0..1 aralığına sıkıştır. */
+function clamp01(v) {
+  return v < 0 ? 0 : v > 1 ? 1 : v
+}
+
+/** Yumuşak (smoothstep) geçiş — 0..1 → 0..1. */
+function smoothstep01(v) {
+  const t = clamp01(v)
+  return t * t * (3 - 2 * t)
+}
 
 export class ShoulderCamera {
   constructor(camera) {
@@ -41,10 +55,20 @@ export class ShoulderCamera {
     this._curDist = this.distance
     this._initialized = false
 
+    // --- his (head-bob / sprint FOV) ---
+    // bobAmount: 0 yapılırsa bob tamamen kapanır (ayar/erişilebilirlik için).
+    this.bobAmount = 1
+    this.sprintFovBoost = 5 // koşarken ek FOV (derece)
+    this._bobFade = 0 // 0..1 — bob'un yumuşak açılıp kapanması
+    this._roll = 0 // uygulanan son roll (radyan)
+
     // geçiciler
     this._dir = new THREE.Vector3()
     this._pivot = new THREE.Vector3()
     this._target = new THREE.Vector3()
+    this._camPos = new THREE.Vector3()
+    this._axisZ = new THREE.Vector3(0, 0, 1)
+    this._rollQuat = new THREE.Quaternion()
   }
 
   /** Tekerlek girdisi. */
@@ -76,9 +100,17 @@ export class ShoulderCamera {
    * @param {number} dt
    * @param {THREE.Vector3} playerPos  karakterin ayak konumu (y = zemin)
    * @param {import('./collision.js').Collider} collider
+   * @param {{speed01?:number, sprintFactor?:number, gaitPhase?:number, onGround?:boolean}} [feel]
+   *        Hareket hissi (opsiyonel). Verilmezse eski davranış aynen korunur.
    */
-  update(dt, playerPos, collider) {
+  update(dt, playerPos, collider, feel) {
     if (!(dt > 0)) dt = 1 / 60
+
+    // --- his girdisini güvenli biçimde oku (eksik alan → 0 / true) ---
+    const speed01 = Number.isFinite(feel?.speed01) ? clamp01(feel.speed01) : 0
+    const sprint01 = Number.isFinite(feel?.sprintFactor) ? clamp01(feel.sprintFactor) : 0
+    const gait = Number.isFinite(feel?.gaitPhase) ? feel.gaitPhase : 0
+    const grounded = feel?.onGround === undefined ? true : !!feel.onGround
 
     /* ---- açıları yumuşat ---- */
     const kAng = ShoulderCamera._k(30, dt)
@@ -124,10 +156,13 @@ export class ShoulderCamera {
     if (target.y < 0.35) target.y = 0.35
 
     /* ---- konum / bakış yumuşatması ---- */
-    if (!this._initialized) {
+    const firstUpdate = !this._initialized
+    if (firstUpdate) {
       this.pos.copy(target)
       this.lookAt.copy(pivot)
       this._initialized = true
+      // bob sönümü ilk karede sıfırdan başlar → ani zıplama yok
+      this._bobFade = 0
     } else {
       const kPos = ShoulderCamera._k(16, dt)
       const kLook = ShoulderCamera._k(20, dt)
@@ -135,22 +170,63 @@ export class ShoulderCamera {
       this.lookAt.lerp(pivot, kLook)
     }
 
+    /* ---- HEAD-BOB: yürüyüş fazına kilitli, durunca/havada sıfır ---- */
+    // fade: hız var VE yerde → 1; aksi halde 0 (kare hızından bağımsız sönüm)
+    const bobBand = clamp01((speed01 - 0.06) / 0.5) // çok yavaş hızda henüz yok
+    const bobTarget = grounded ? bobBand : 0
+    this._bobFade += (bobTarget - this._bobFade) * ShoulderCamera._k(9, dt)
+    this._bobFade = clamp01(this._bobFade)
+    if (firstUpdate) this._bobFade = 0
+
+    const bobScale = Number.isFinite(this.bobAmount) ? clamp01(this.bobAmount) : 1
+    const bobAmt = this._bobFade * bobScale
+    const p = gait
+    // dikey: her adımda bir kez (faz 2π'de iki adım) → sin(2p)
+    const bobY = Math.sin(p * 2) * (0.016 + 0.022 * sprint01) * bobAmt
+    // yatay: adım başına bir kez salınım (kameranın sağ ekseni boyunca)
+    const sway = Math.sin(p) * (0.008 + 0.008 * sprint01) * bobAmt
+    // roll: küçük bir derece fraksiyonu (~0.3°–0.9°)
+    const rollTarget = -Math.sin(p) * (0.006 + 0.010 * sprint01) * bobAmt
+    this._roll += (rollTarget - this._roll) * ShoulderCamera._k(14, dt)
+
     /* ---- uygula ---- */
-    this.camera.position.copy(this.pos)
+    const camPos = this._camPos.copy(this.pos)
+    // sağ eksen: yaw'a dik, yatay
+    camPos.x += cy * sway
+    camPos.z += -sy * sway
+    camPos.y += bobY
+    // bob kamerayı zeminin altına itmesin (mevcut 0.35 tabanı korunur)
+    if (camPos.y < 0.35) camPos.y = 0.35
+    this.camera.position.copy(camPos)
 
     // Kamera bakış noktasına çok yaklaşırsa lookAt kararsızlaşır (roll).
-    const toLook = this._dir.copy(this.lookAt).sub(this.pos)
+    const toLook = this._dir.copy(this.lookAt).sub(camPos)
     if (toLook.lengthSq() < 1e-4) {
       toLook.copy(this._dir)
     }
     this.camera.up.copy(UP)
     this.camera.lookAt(this.lookAt)
 
-    /* ---- zoom'a bağlı FOV ---- */
+    // lookAt yönelimi kurduktan SONRA view ekseni etrafında çok küçük roll.
+    // (lookAt'i bozmamak için quaternion'ı yerel Z ekseninde çarpıyoruz.)
+    if (this._roll !== 0) {
+      this._rollQuat.setFromAxisAngle(this._axisZ, this._roll)
+      this.camera.quaternion.multiply(this._rollQuat)
+      this.camera.updateMatrixWorld()
+    }
+
+    /* ---- FOV: zoom'a bağlı temel + koşuda ek genişleme ---- */
     const t = (this.distance - this.minDistance) / (this.maxDistance - this.minDistance)
-    const targetFov = THREE.MathUtils.lerp(62, 74, THREE.MathUtils.clamp(t, 0, 1))
-    this.camera.fov += (targetFov - this.camera.fov) * ShoulderCamera._k(8, dt)
-    this.camera.updateProjectionMatrix()
+    const baseFov = THREE.MathUtils.lerp(62, 74, THREE.MathUtils.clamp(t, 0, 1))
+    // smoothstep eğrisiyle yumuşak koşu genişlemesi
+    const targetFov = baseFov + smoothstep01(sprint01) * this.sprintFovBoost
+    const prevFov = this.camera.fov
+    this.camera.fov += (targetFov - prevFov) * ShoulderCamera._k(8, dt)
+    if (!(this.camera.fov > 1)) this.camera.fov = targetFov // güvenlik
+    // sadece anlamlı değişimde projeksiyonu yenile
+    if (Math.abs(this.camera.fov - prevFov) > 1e-3) {
+      this.camera.updateProjectionMatrix()
+    }
   }
 
   /**

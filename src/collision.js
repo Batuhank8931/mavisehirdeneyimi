@@ -7,6 +7,65 @@
  * "kayma" davranışını (sliding collision) doğal olarak üretir.
  */
 
+/* ═══════════════════════════════════════════════════════════════════════════
+   ÇARPIŞMA KUTUSU ÜRETİCİLERİ
+   Yeni katı proplar (ağaç gövdeleri, park etmiş araçlar, çalı/çitler…)
+   dünyaya eklenirken bu yardımcılar üzerinden kaydedilir. Böylece tüm
+   katı nesneler tek bir AABB sözleşmesini paylaşır.
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+/** Merkez + boyut'tan AABB çarpışma kutusu. */
+export function makeBoxCollider(cx, cz, w, d, height, kind = null) {
+  const box = {
+    minX: cx - w / 2,
+    maxX: cx + w / 2,
+    minZ: cz - d / 2,
+    maxZ: cz + d / 2,
+    height
+  }
+  // Teşhis/doğrulama için kaynak türü (bina, ağaç, araç, çit…).
+  // `Object.defineProperty` ile numaralandırılmaz → mevcut kod etkilenmez.
+  if (kind) {
+    Object.defineProperty(box, '__kind', {
+      value: kind,
+      enumerable: false,
+      writable: true
+    })
+  }
+  return box
+}
+
+/** Dairesel tabanlı prop (ağaç gövdesi) → kareye yakın AABB. */
+export function makeCircleCollider(cx, cz, radius, height, kind = null) {
+  const s = radius * 1.7
+  return makeBoxCollider(cx, cz, s, s, height, kind)
+}
+
+/**
+ * Listeye kutu ekler ve eklenen kutuyu döndürür.
+ * `margin` kutusunu büyütmek için kullanılır (oyuncu yarıçapı payı).
+ */
+export function pushBoxCollider(list, cx, cz, w, d, height, margin = 0) {
+  const box = makeBoxCollider(cx, cz, w + margin * 2, d + margin * 2, height + margin)
+  list.push(box)
+  return box
+}
+
+/** Yeni kutu, verilen mevcut kutulardan biriyle çakışıyor mu? */
+export function overlapsExisting(box, boxes, margin = 0) {
+  for (const b of boxes) {
+    if (
+      box.minX - margin < b.maxX &&
+      box.maxX + margin > b.minX &&
+      box.minZ - margin < b.maxZ &&
+      box.maxZ + margin > b.minZ
+    ) {
+      return true
+    }
+  }
+  return false
+}
+
 export class Collider {
   /**
    * @param {Array<{minX:number,maxX:number,minZ:number,maxZ:number,height:number}>} boxes
