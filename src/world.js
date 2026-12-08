@@ -14,8 +14,13 @@
 
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
-import { createFacadeMaterials } from './textures.js'
-import { createApartmentBlock } from './models/ApartmentBlockModel.js'
+import { createFacadeMaterials, TILE_M } from './textures.js'
+import { createApartmentBlock, BLOCK_STYLE } from './models/ApartmentBlockModel.js'
+import { box } from './models/geometryUtils.js'
+import {
+  makeSolidBox,
+  makeRampSurface
+} from './collision.js'
 import { createVilla } from './models/VillaModel.js'
 import { createCenterPark } from './models/CenterPark.js'
 import { createCoastalSky, createHorizonBackdrop } from './models/HorizonBackdrop.js'
@@ -159,6 +164,263 @@ function makeMesh(positions, indices, material, name) {
   m.name = name
   m.frustumCulled = false
   return m
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   KONUT BLOĞU — KATMANLI ÇARPIŞMA & İÇ MERDİVEN KURGUSU
+   ───────────────────────────────────────────────────────────────────────────
+   Bloklar tek bir tam yükseklikli katı kutu değildir. Her blok şu
+   elemanlardan oluşur:
+
+     • KABUK (shell)  : dört çevre duvarı (kalınlık 1.4 m), 0 → blockH.
+                        +X cephesinde zemin kat kapı boşluğu (3.2 × 2.6 m).
+     • ÇEKİRDEK       : iç merdiven kuyusu (8.4 × 26 m), iki yan duvar +
+                        iki uç duvar (biri zemin kat girişi için boşluklu).
+     • MERDİVEN       : 15 eğimli kol (ramp) + 15 sahanlık; her kol
+                        3.8 m yükselir, 18 m koşar (eğim ≈ 0.21).
+     • ÇATI           : 57.10 m'de dolgu döşemesi (walkable surface) +
+                        katman çatı döşemeleri (57.28) + çevre parapeti
+                        (57.10 → 58.25, yatay engel) + 2 makine dairesi.
+     • Havalandırma bacası çevresinde çatı korkulukları (kuyu boşluğu).
+
+   Tüm yükseklikler `minY` / `maxY` çiftiyle taşınır; böylece aynı XZ
+   izdüşümünde üst üste binen katmanlar (basamak / sahanlık / çatı)
+   birbirini engellemez.
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+export const BLOCK_SHELL = {
+  /** Çevre duvar kalınlığı (m). */
+  wallThickness: 1.4,
+  /** Zemin kat giriş boşluğu. */
+  doorWidth: 3.2,
+  doorHeight: 2.6,
+  /** İç merdiven kuyusu: X yarı genişlik / Z yarı uzunluk. */
+  shaftHalfWidth: 4.2,
+  shaftHalfLength: 13,
+  shaftWallThickness: 0.35,
+  /** Merdiven: kol koşusu, kol sayısı ve sahanlık derinliği. */
+  flightRun: 18,
+  flightCount: 15,
+  landingDepth: 4,
+  /** Merdiven kolu levha kalınlığı (görsel). */
+  flightSlab: 0.18,
+  /** Çatı parapeti. */
+  parapetHeight: 1.15,
+  parapetThickness: 0.45,
+  /** Çatı dolgu döşemesi: blockH üstünden kalınlık. */
+  roofFill: 0.1
+}
+
+/** Yerel koordinatta, tabanı y=0'da olan kutu geometrisini eğip konumlandırır. */
+function tiltedSlabGeometry(sw, th, len, cx, cz, yMid, tiltX = 0) {
+  const g = box(sw, th, len, { x: TILE_M, y: TILE_M, z: TILE_M })
+  g.translate(0, -th / 2, 0)
+  if (tiltX) g.rotateX(tiltX)
+  g.translate(cx, yMid, cz)
+  return g
+}
+
+/**
+ * Bir blok için katmanlı çarpışma elemanlarını üretir.
+ * Dönen `cx`/`cz` değerleri BLOK MERKEZİNE GÖRE yereldir; çağıran taraf
+ * `b.x` / `b.z` ekleyerek dünyaya taşır.
+ *
+ * @param {{w:number,d:number,blockH:number}} spec
+ * @returns {{
+ *   solids: Array<{cx:number,cz:number,w:number,d:number,minY:number,maxY:number,walkable:boolean,kind:string}>,
+ *   surfaces: Array<{cx:number,cz:number,w:number,d:number,y:number,y2:number,axis:string,kind:string}>,
+ *   slabs: Array<import('three').BufferGeometry>
+ * }}
+ */
+export function buildBlockShell({ w, d, blockH }) {
+  const S = BLOCK_STYLE
+  const C = BLOCK_SHELL
+
+  const hw = w / 2
+  const hd = d / 2
+  const t = C.wallThickness
+  /** Çatı yürüme kotu — model çatı döşemesiyle aynı (blockH + deckThickness). */
+  const roofY = blockH + S.deckThickness
+
+  const solids = []
+  const surfaces = []
+  const slabs = []
+
+  /** Yerel katı kutu (dikey aralık). */
+  const solid = (cx, cz, sw, sd, minY, maxY, walkable = false, kind = 'highrise') => {
+    solids.push({ cx, cz, w: sw, d: sd, minY, maxY, walkable, kind })
+  }
+  /** Yerel yürünebilir yüzey (y == y2 → düz, aksi eğimli). */
+  const surface = (cx, cz, sw, sd, y, y2 = y, axis = 'z', kind = 'roof') => {
+    surfaces.push({ cx, cz, w: sw, d: sd, y, y2, axis, kind })
+  }
+  /** Yatay döşeme levhası (görsel). */
+  const pad = (cx, cz, sw, sd, topY, th, kind = 'deck') => {
+    slabs.push({
+      geo: tiltedSlabGeometry(sw, th, sd, cx, cz, topY - th / 2, 0),
+      kind
+    })
+  }
+
+  /* ── 1) KABUK: dört çevre duvarı ─────────────────────────────────────── */
+  // Kuzey / güney (Z kenarları)
+  for (const sz of [-1, 1]) {
+    solid(0, sz * (hd - t / 2), w, t, 0, blockH, false, 'shell')
+  }
+
+  // Batı kenarı: tam duvar
+  solid(-(hw - t / 2), 0, t, d - t * 2, 0, blockH, false, 'shell')
+
+  // Doğu kenarı: zemin kat kapı boşluğu (z ∈ [-1.6, 1.6], y ∈ [0, 2.6])
+  const doorHalf = C.doorWidth / 2
+  const eastX = hw - t / 2
+  const eastSpanD = d - t * 2
+  const segNorth = hd - t - doorHalf
+  const segSouth = hd - t - doorHalf
+  if (segNorth > 0.2) {
+    solid(eastX, doorHalf + segNorth / 2, t, segNorth, 0, blockH, false, 'shell')
+    solid(eastX, -(doorHalf + segSouth / 2), t, segSouth, 0, blockH, false, 'shell')
+  } else {
+    solid(eastX, 0, t, eastSpanD, 0, blockH, false, 'shell')
+  }
+  // Kapı lentosu (boşluğun üstünde kalan duvar)
+  solid(eastX, 0, t, C.doorWidth, C.doorHeight, blockH, false, 'shell')
+
+  /* ── 2) İÇ MERDİVEN KUVUSU (core) ────────────────────────────────────── */
+  const shW = C.shaftHalfWidth
+  const shL = C.shaftHalfLength
+  const swt = C.shaftWallThickness
+
+  // İki yan duvar (X = ±shW)
+  for (const sx of [-1, 1]) {
+    solid(sx * (shW + swt / 2), 0, swt, shL * 2, 0, blockH, false, 'shaft-wall')
+  }
+  // +Z uç duvarı (tam) — en üst sahanlık üstünden çatıya çıkış serbest kalır
+  solid(0, shL + swt / 2, shW * 2 + swt * 2, swt, 0, blockH, false, 'shaft-wall')
+  // -Z uç duvarı: zemin kat girişi için 2.6 m'ye kadar boş
+  solid(0, -(shL + swt / 2), shW * 2 + swt * 2, swt, C.doorHeight, blockH, false, 'shaft-wall')
+
+  /* ── 3) MERDİVEN KOLLARI + SAHANLIKLAR ───────────────────────────────── */
+  const flights = C.flightCount
+  const run = Math.min(C.flightRun, shL * 2 - C.landingDepth)
+  const rise = roofY / flights
+  const innerW = shW * 2 - swt
+  const landDepth = C.landingDepth
+
+  /**
+   * İki şerit: çift kollar +X şeridinde, tek kollar -X şeridinde çalışır.
+   * Şerit ayrımı şart — aksi hâlde aynı XZ noktasında birbirine yakın
+   * (STEP_UP'tan az farklı) iki kol yüzeyi çakışır ve oyuncu yanlış kola
+   * biner. Sahanlıklar tam genişlikte olup iki şeridi birbirine bağlar.
+   */
+  const laneHalf = (innerW - 0.15) / 4
+  const laneGap = 0.075
+  const laneEvenX = laneGap + laneHalf
+  const laneOddX = -(laneGap + laneHalf)
+  const laneW = laneHalf * 2
+
+  for (let k = 0; k < flights; k++) {
+    const yLow = k * rise
+    const yHigh = (k + 1) * rise
+    const risingToPlusZ = k % 2 === 0
+    const laneX = risingToPlusZ ? laneEvenX : laneOddX
+
+    // Kol yüzeyi: z ∈ [-run/2, +run/2], kendi şeridinde
+    surface(
+      laneX,
+      0,
+      laneW,
+      run,
+      risingToPlusZ ? yLow : yHigh,
+      risingToPlusZ ? yHigh : yLow,
+      'z',
+      'stair'
+    )
+
+    // Kol görseli (eğimli levha)
+    const dy = yHigh - yLow
+    const tilt = (risingToPlusZ ? -1 : 1) * Math.atan2(dy, run)
+    const len = Math.hypot(run, dy)
+    slabs.push({
+      geo: tiltedSlabGeometry(laneW, C.flightSlab, len, laneX, 0, (yLow + yHigh) / 2, tilt),
+      kind: 'deck'
+    })
+
+    // Sahanlık: kolun bittiği uçta, TAM genişlikte (şeritleri bağlar)
+    const landCz = risingToPlusZ ? shL - landDepth / 2 : -(shL - landDepth / 2)
+    surface(0, landCz, innerW, landDepth, yHigh, yHigh, 'z', 'landing')
+    pad(0, landCz, innerW, landDepth, yHigh, 0.22, 'deck')
+  }
+
+  /* ── 4) ÇATI: dolgu döşemesi + katman döşemeleri + korkuluklar ────────── */
+  // Dolgu döşemesi — merdiven kuyusu boşluğu hariç tüm izdüşüm
+  const fillPieces = [
+    { cx: (-hw + -shW) / 2, cz: 0, w: hw - shW, d: d },          // batı bloğu
+    { cx: (hw + shW) / 2, cz: 0, w: hw - shW, d: d },            // doğu bloğu
+    { cx: 0, cz: (-hd + -shL) / 2, w: shW * 2, d: hd - shL },    // kuzey şerit
+    { cx: 0, cz: (hd + shL) / 2, w: shW * 2, d: hd - shL }       // güney şerit
+  ]
+  for (const p of fillPieces) {
+    if (p.w <= 0.1 || p.d <= 0.1) continue
+    surface(p.cx, p.cz, p.w, p.d, roofY, roofY, 'z', 'roof')
+    // Görsel çatı döşemesi — model katman döşemelerinin 2 cm altında kalır
+    // (z-fighting yok), böylece ayakta durulan yüzey gerçekten görünür.
+    pad(p.cx, p.cz, p.w, p.d, roofY - 0.02, S.deckThickness, 'deck')
+  }
+
+  // Katman çatı döşemeleri (ApartmentBlockModel ile aynı ölçüler, üst kot deckTop)
+  const noseD = Math.min(S.endNoseLength, d * 0.05)
+  const bodyD = d - noseD * 2
+  const headD = bodyD * S.headLengthRatio
+  const shoulderD = bodyD * S.shoulderLengthRatio
+  const waistD = bodyD - (headD + shoulderD) * 2
+  const headCenterZ = bodyD / 2 - headD / 2
+  const shoulderCenterZ = bodyD / 2 - headD - shoulderD / 2
+  const waistCoreW = w * S.waistWidthRatio
+  const shoulderW = w * S.shoulderWidthRatio
+  const noseW = w * S.endNoseWidthRatio
+
+  for (const sz of [-1, 1]) {
+    surface(0, sz * headCenterZ, w - 0.2, headD - 0.2, roofY, roofY, 'z', 'roof')
+    surface(0, sz * shoulderCenterZ, shoulderW - 0.2, shoulderD, roofY, roofY, 'z', 'roof')
+    surface(0, sz * (bodyD / 2 + noseD / 2), noseW, noseD, roofY, roofY, 'z', 'roof')
+  }
+  surface(0, 0, waistCoreW, waistD, roofY, roofY, 'z', 'roof')
+
+  // Çevre parapeti — çatı seviyesinde yatay engel (düşmeyi önler)
+  const pTop = blockH + C.parapetHeight
+  const pt = C.parapetThickness
+  for (const sz of [-1, 1]) {
+    solid(0, sz * (hd - pt / 2), w, pt, blockH, pTop, false, 'parapet')
+  }
+  for (const sx of [-1, 1]) {
+    solid(sx * (hw - pt / 2), 0, pt, d - pt * 2, blockH, pTop, false, 'parapet')
+  }
+
+  // Merdiven boşluğu korkulukları (çatıda kuyuya düşmeyi önler)
+  const railTop = roofY + 0.55
+  for (const sx of [-1, 1]) {
+    solid(sx * (shW + 0.15), 0, 0.3, shL * 2, roofY, railTop, false, 'railing')
+  }
+  solid(0, -(shL + 0.15), shW * 2 + 0.6, 0.3, roofY, railTop, false, 'railing')
+
+  /* ── 5) ÇATI MAKİNE DAİRELERİ (katı) ─────────────────────────────────── */
+  const machW = Math.min(S.machineWidth, w * 0.36)
+  const machD = Math.min(S.machineDepth, headD * 0.65)
+  for (const sz of [-1, 1]) {
+    solid(
+      0,
+      sz * headCenterZ,
+      machW + 0.3,
+      machD + 0.3,
+      roofY,
+      roofY + S.machineHeight + S.machineParapetHeight,
+      false,
+      'machine'
+    )
+  }
+
+  return { solids, surfaces, slabs, roofY }
 }
 
 /* ---------------------------------------------------------------- gökyüzü */
@@ -642,6 +904,18 @@ export function buildWorld(scene, map) {
      Görünüm ilgili model dosyasında; burada yalnızca yerleştirme var.
      ═══════════════════════════════════════════════════════════════════ */
   const colliders = []
+  /**
+   * Eğimli / düz yürünebilir yüzeyler (merdiven kolları, sahanlıklar, çatı).
+   * `Collider` bunları `colliders.surfaces` üzerinden okur; böylece
+   * `new Collider(world.colliders, world.bounds)` çağrısı değişmeden
+   * zemin yüksekliği verisine de sahip olur.
+   */
+  const stairSurfaces = []
+  Object.defineProperty(colliders, 'surfaces', {
+    value: stairSurfaces,
+    enumerable: false,
+    writable: true
+  })
   const buildingGroup = new THREE.Group()
   buildingGroup.name = 'buildings'
 
@@ -704,20 +978,34 @@ export function buildWorld(scene, map) {
     }
   }
 
+  /**
+   * Zeminden başlayan katı kutu (villa, park, prop — eski davranış).
+   * Yükseklik aralığı `minY`/`maxY` olarak da yazılır.
+   */
   const addCollider = (cx, cz, w, d, h) => {
-    colliders.push({
-      minX: cx - w / 2,
-      maxX: cx + w / 2,
-      minZ: cz - d / 2,
-      maxZ: cz + d / 2,
-      height: h
-    })
+    colliders.push(makeSolidBox(cx, cz, w, d, 0, h))
+  }
+
+  /**
+   * Katmanlı katı kutu (kabuk duvarı, parapet, makine dairesi, korkuluk).
+   * Aynı XZ izdüşümünde üst üste binen katmanlar birbirini engellemez.
+   */
+  const addLayeredCollider = (cx, cz, w, d, minY, maxY, walkable = false, kind = null) => {
+    colliders.push(makeSolidBox(cx, cz, w, d, minY, maxY, kind, walkable))
+  }
+
+  /** Yürünebilir yüzey (ramp/düz) — Collider'a `colliders.surfaces` ile geçer. */
+  const addSurface = (cx, cz, w, d, y0, y1 = y0, axis = 'z', kind = null) => {
+    stairSurfaces.push(makeRampSurface(cx, cz, w, d, y0, y1, axis, kind))
   }
 
   const tmpMat = new THREE.Matrix4()
 
-  /* ─────────────── 12 BÜYÜK KONUT BLOĞU ─────────────── */
+  /* ─────────────── 12 BÜYÜK KONUT BLOĞU ───────────────
+     Tek katı kutu yerine: kabuk duvarları + iç merdiven çekirdeği
+     (eğimli kollar & sahanlıklar) + çatı döşemesi/parapeti. */
   let placedBlocks = 0
+  const blockStairInfo = []
   for (const b of stageBlocks) {
     placedBlocks++
 
@@ -731,18 +1019,73 @@ export function buildWorld(scene, map) {
 
     tmpMat.identity().setPosition(b.x, 0, b.z)
     collect(built.parts, tmpMat)
-    addCollider(b.x, b.z, b.w, b.d, b.h)
+
+    // Görsel yükseklik modelden gelir (19 kat = 57 m); çatı kotu buna göre.
+    const blockH = built.height
+
+    const shell = buildBlockShell({ w: b.w, d: b.d, blockH })
+
+    for (const s of shell.solids) {
+      addLayeredCollider(
+        b.x + s.cx,
+        b.z + s.cz,
+        s.w,
+        s.d,
+        s.minY,
+        s.maxY,
+        s.walkable,
+        s.kind
+      )
+    }
+
+    for (const s of shell.surfaces) {
+      addSurface(
+        b.x + s.cx,
+        b.z + s.cz,
+        s.w,
+        s.d,
+        s.y,
+        s.y2,
+        s.axis,
+        s.kind
+      )
+    }
+
+    // İç merdiven / sahanlık görselleri (çatı döşemesi ve kabuk modelden gelir).
+    for (const slab of shell.slabs) {
+      tmpMat.identity().setPosition(b.x, 0, b.z)
+      const g = slab.geo.clone()
+      g.applyMatrix4(tmpMat)
+      slab.geo.dispose()
+      let arr = buckets.get(slab.kind)
+      if (!arr) {
+        arr = []
+        buckets.set(slab.kind, arr)
+      }
+      arr.push(g)
+    }
+
+    blockStairInfo.push({
+      seed: b.index,
+      center: [b.x, b.z],
+      size: [b.w, b.d],
+      roofY: shell.roofY,
+      flights: BLOCK_SHELL.flightCount
+    })
 
     buildingsMesh.push({
       userData: {
         kind: 'highrise',
         name: `Pamukkale ${b.index + 1}`,
-        height: b.h,
-        levels: Math.round(b.h / 3.1),
+        height: blockH,
+        roofY: shell.roofY,
+        levels: Math.round(blockH / 3.0),
         center: [b.x, b.z],
         size: [b.w, b.d],
         palette: b.palette,
-        row: b.row
+        row: b.row,
+        climbable: true,
+        entrance: [b.x + b.w / 2, b.z]
       }
     })
   }
@@ -795,13 +1138,16 @@ export function buildWorld(scene, map) {
     collect(builtPark.parts, tmpMat)
 
     for (const c of builtPark.colliders) {
-      colliders.push({
-        minX: cp.cx + c.minX,
-        maxX: cp.cx + c.maxX,
-        minZ: cp.cz + c.minZ,
-        maxZ: cp.cz + c.maxZ,
-        height: c.height
-      })
+      colliders.push(
+        makeSolidBox(
+          cp.cx + (c.minX + c.maxX) / 2,
+          cp.cz + (c.minZ + c.maxZ) / 2,
+          c.maxX - c.minX,
+          c.maxZ - c.minZ,
+          0,
+          c.height
+        )
+      )
     }
 
     buildingsMesh.push({
@@ -983,13 +1329,18 @@ export function buildWorld(scene, map) {
     `[Çevre] ${landscaping.stats.trees} ağaç · ` +
     `${landscaping.stats.drawMeshes} bitki çizim grubu · ` +
     `${parked.stats.cars} park etmiş araç (${parked.stats.drawMeshes} çizim) · ` +
-    `toplam ${colliders.length} çarpışma kutusu`
+    `toplam ${colliders.length} çarpışma kutusu · ` +
+    `${stairSurfaces.length} merdiven/çatı yüzeyi`
   )
 
   return {
     bounds,
     center: { x: centerX, z: centerZ },
     colliders,
+    /** Merdiven/sahanlık/çatı yürünebilir yüzeyleri (ramp + düz). */
+    stairSurfaces,
+    /** Blok başına çatı kotu ve merdiven bilgisi. */
+    stairs: blockStairInfo,
     buildings: buildingsMesh,
     sky,
     backdrop,
@@ -1012,7 +1363,8 @@ export function buildWorld(scene, map) {
       roads: (map.roads || []).length,
       parks: (map.parks || []).length,
       trees: landscaping.stats.trees,
-      parkedCars: parked.stats.cars
+      parkedCars: parked.stats.cars,
+      stairSurfaces: stairSurfaces.length
     }
   }
 }
